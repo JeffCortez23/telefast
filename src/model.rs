@@ -1,0 +1,751 @@
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+/// Wake-on-event sender from the Tokio backend to the egui UI thread.
+///
+/// Storing `Arc<OnceLock<egui::Context>>` lets the backend trigger
+/// `ctx.request_repaint()` immediately whenever an event arrives, achieving
+/// reactive updates with 0% idle CPU and zero polling timers.
+#[derive(Clone)]
+pub struct EventSender {
+    tx: Sender<BackendEvent>,
+    ctx: Arc<OnceLock<egui::Context>>,
+}
+
+impl EventSender {
+    #[must_use]
+    pub fn new(tx: Sender<BackendEvent>, ctx: Arc<OnceLock<egui::Context>>) -> Self {
+        Self { tx, ctx }
+    }
+
+    pub fn bind_context(&self, egui_ctx: egui::Context) {
+        let _ = self.ctx.set(egui_ctx);
+    }
+
+    pub fn send(&self, event: BackendEvent) {
+        if self.tx.send(event).is_ok()
+            && let Some(ctx) = self.ctx.get()
+        {
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    #[default]
+    FollowSystem,
+    ZapFastDark,
+    TelegramNight,
+    Light,
+}
+
+impl ThemeMode {
+    pub const ALL: [Self; 4] = [
+        Self::FollowSystem,
+        Self::ZapFastDark,
+        Self::TelegramNight,
+        Self::Light,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FollowSystem => "Follow system",
+            Self::ZapFastDark => "ZapFast Dark",
+            Self::TelegramNight => "Telegram Night",
+            Self::Light => "Light",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FontChoice {
+    #[default]
+    Inter,
+    System,
+}
+
+impl FontChoice {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Inter => "Inter",
+            Self::System => "System",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EmojiSet {
+    #[default]
+    System,
+    Apple,
+    Android,
+    Twemoji,
+    JoyPixels,
+    Facebook,
+}
+
+impl EmojiSet {
+    pub const ALL: [Self; 6] = [
+        Self::System,
+        Self::Apple,
+        Self::Android,
+        Self::Twemoji,
+        Self::JoyPixels,
+        Self::Facebook,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "System Default",
+            Self::Apple => "Mac (Apple)",
+            Self::Android => "Android (Noto)",
+            Self::Twemoji => "Twemoji",
+            Self::JoyPixels => "JoyPixels",
+            Self::Facebook => "Facebook",
+        }
+    }
+
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Apple => "apple",
+            Self::Android => "google",
+            Self::Twemoji => "twitter",
+            Self::JoyPixels => "joypixels",
+            Self::Facebook => "facebook",
+        }
+    }
+
+    #[must_use]
+    pub const fn download_size_hint(self) -> &'static str {
+        match self {
+            Self::System => "Built-in OS color font",
+            Self::Apple => "Download 4.3 MB",
+            Self::Android => "Download 3.3 MB",
+            Self::Twemoji => "Download 2.8 MB",
+            Self::JoyPixels => "Instant on-demand PNGs",
+            Self::Facebook => "Download 4.5 MB",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_sprite_sheet(self) -> bool {
+        matches!(
+            self,
+            Self::Apple | Self::Android | Self::Twemoji | Self::Facebook
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AccentOverride {
+    #[default]
+    ThemeDefault,
+    TelegramBlue,
+    Amber,
+    Emerald,
+    Violet,
+    Rose,
+    Cyan,
+}
+
+impl AccentOverride {
+    pub const ALL: [Self; 7] = [
+        Self::ThemeDefault,
+        Self::TelegramBlue,
+        Self::Amber,
+        Self::Emerald,
+        Self::Violet,
+        Self::Rose,
+        Self::Cyan,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ThemeDefault => "Default",
+            Self::TelegramBlue => "Blue",
+            Self::Amber => "Amber",
+            Self::Emerald => "Emerald",
+            Self::Violet => "Violet",
+            Self::Rose => "Rose",
+            Self::Cyan => "Cyan",
+        }
+    }
+
+    #[must_use]
+    pub const fn rgb(self) -> Option<(u8, u8, u8)> {
+        match self {
+            Self::ThemeDefault => None,
+            Self::TelegramBlue => Some((51, 144, 236)),
+            Self::Amber => Some((245, 158, 11)),
+            Self::Emerald => Some((16, 185, 129)),
+            Self::Violet => Some((139, 92, 246)),
+            Self::Rose => Some((244, 63, 94)),
+            Self::Cyan => Some((6, 182, 212)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSessionInfo {
+    pub hash: i64,
+    pub device_model: String,
+    pub platform: String,
+    pub system_version: String,
+    pub app_name: String,
+    pub app_version: String,
+    pub country: String,
+    pub ip: String,
+    pub date_active: i64,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserSettings {
+    pub theme_mode: ThemeMode,
+    pub custom_theme: Option<String>,
+    pub accent_override: AccentOverride,
+    pub font_choice: FontChoice,
+    pub message_font_size: f32,
+    pub bubble_corner_radius: f32,
+    pub use_24h_time: bool,
+    pub zoom: f32,
+    pub compact_chat_list: bool,
+    pub show_unread_badges: bool,
+    pub show_archived_in_rail: bool,
+    pub enter_sends: bool,
+    pub double_click_to_reply: bool,
+    pub confirm_delete_message: bool,
+    pub show_link_previews: bool,
+    pub send_typing_status: bool,
+    pub auto_download_media: bool,
+    pub auto_download_limit: usize,
+    pub auto_mark_read: bool,
+    pub show_wallpaper: bool,
+    pub emoji_set: EmojiSet,
+    pub large_emoji: bool,
+    pub replace_emoji_automatically: bool,
+    pub suggest_emoji_by_keyword: bool,
+    pub quick_reaction: String,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            theme_mode: ThemeMode::FollowSystem,
+            custom_theme: None,
+            accent_override: AccentOverride::ThemeDefault,
+            font_choice: FontChoice::Inter,
+            message_font_size: 13.8,
+            bubble_corner_radius: 14.0,
+            use_24h_time: true,
+            zoom: 1.0,
+            compact_chat_list: false,
+            show_unread_badges: true,
+            show_archived_in_rail: true,
+            enter_sends: true,
+            double_click_to_reply: true,
+            confirm_delete_message: false,
+            show_link_previews: true,
+            send_typing_status: true,
+            auto_download_media: true,
+            auto_download_limit: 28,
+            auto_mark_read: true,
+            show_wallpaper: true,
+            emoji_set: EmojiSet::System,
+            large_emoji: true,
+            replace_emoji_automatically: true,
+            suggest_emoji_by_keyword: true,
+            quick_reaction: "❤️".to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    pub id: i64,
+    pub first_name: String,
+    pub last_name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+    pub avatar_path: Option<PathBuf>,
+}
+
+impl AccountInfo {
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        let full = format!("{} {}", self.first_name.trim(), self.last_name.trim())
+            .trim()
+            .to_owned();
+        if full.is_empty() {
+            self.username
+                .as_deref()
+                .map(|u| format!("@{u}"))
+                .unwrap_or_else(|| "Telegram User".to_owned())
+        } else {
+            full
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PeerKindTag {
+    #[default]
+    User,
+    Group,
+    Channel,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogSummary {
+    pub peer_id: i64,
+    pub access_hash: i64,
+    pub peer_kind: PeerKindTag,
+    pub title: String,
+    pub username: Option<String>,
+    pub last_message_text: String,
+    pub last_message_id: i32,
+    pub last_message_date: i64,
+    pub unread_count: i32,
+    pub pinned: bool,
+    pub archived: bool,
+    pub muted: bool,
+    pub is_forum: bool,
+    pub is_contact: bool,
+    pub is_bot: bool,
+    pub is_verified: bool,
+    pub online: bool,
+    pub members_count: Option<i32>,
+    pub avatar_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatFolder {
+    pub id: i32,
+    pub title: String,
+    pub emoticon: Option<String>,
+    pub contacts: bool,
+    pub non_contacts: bool,
+    pub groups: bool,
+    pub broadcasts: bool,
+    pub bots: bool,
+    pub exclude_muted: bool,
+    pub exclude_read: bool,
+    pub exclude_archived: bool,
+    pub pinned_peers: Vec<i64>,
+    pub include_peers: Vec<i64>,
+    pub exclude_peers: Vec<i64>,
+}
+
+impl ChatFolder {
+    /// Returns `true` if `dialog` belongs to this Telegram folder filter.
+    #[must_use]
+    pub fn matches(&self, dialog: &DialogSummary) -> bool {
+        if self.exclude_peers.contains(&dialog.peer_id) {
+            return false;
+        }
+        if self.pinned_peers.contains(&dialog.peer_id)
+            || self.include_peers.contains(&dialog.peer_id)
+        {
+            return true;
+        }
+        if self.exclude_archived && dialog.archived {
+            return false;
+        }
+        if self.exclude_muted && dialog.muted {
+            return false;
+        }
+        if self.exclude_read && dialog.unread_count == 0 {
+            return false;
+        }
+        match dialog.peer_kind {
+            PeerKindTag::User => {
+                if dialog.is_bot {
+                    self.bots
+                } else if dialog.is_contact {
+                    self.contacts
+                } else {
+                    self.non_contacts
+                }
+            }
+            PeerKindTag::Group => self.groups,
+            PeerKindTag::Channel => self.broadcasts,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForumTopic {
+    pub id: i32,
+    pub title: String,
+    pub icon_color: i32,
+    pub top_message: i32,
+    pub unread_count: i32,
+    pub pinned: bool,
+    pub closed: bool,
+    pub last_message_text: String,
+    pub last_message_date: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionItem {
+    pub emoji: String,
+    pub count: i32,
+    pub chosen: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaKind {
+    #[default]
+    None,
+    Photo {
+        width: u32,
+        height: u32,
+        local_path: Option<PathBuf>,
+    },
+    Sticker {
+        doc_id: i64,
+        emoji: String,
+        width: u32,
+        height: u32,
+        is_animated: bool,
+        is_video: bool,
+        local_path: Option<PathBuf>,
+    },
+    Video {
+        file_name: String,
+        duration_secs: u32,
+        width: u32,
+        height: u32,
+        size_bytes: u64,
+        local_path: Option<PathBuf>,
+    },
+    Audio {
+        file_name: String,
+        title: Option<String>,
+        performer: Option<String>,
+        duration_secs: u32,
+        size_bytes: u64,
+        local_path: Option<PathBuf>,
+    },
+    Document {
+        file_name: String,
+        mime_type: String,
+        size_bytes: u64,
+        local_path: Option<PathBuf>,
+    },
+    WebPage {
+        title: String,
+        site_name: String,
+        url: String,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub id: i32,
+    pub chat_id: i64,
+    pub topic_id: Option<i32>,
+    pub sender_id: Option<i64>,
+    pub sender_name: String,
+    pub outgoing: bool,
+    pub text: String,
+    pub date: i64,
+    pub edited: bool,
+    pub pinned: bool,
+    pub reply_to_id: Option<i32>,
+    pub reply_preview: Option<String>,
+    pub forwarded_from: Option<String>,
+    pub media: MediaKind,
+    pub reactions: Vec<ReactionItem>,
+    pub views: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerItem {
+    pub doc_id: i64,
+    pub access_hash: i64,
+    pub file_reference: Vec<u8>,
+    pub emoji: String,
+    pub is_animated: bool,
+    pub is_video: bool,
+    pub local_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerPack {
+    pub id: i64,
+    pub title: String,
+    pub short_name: String,
+    pub stickers: Vec<StickerItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AuthState {
+    #[default]
+    Connecting,
+    QrReady {
+        url: String,
+        expires_at: i64,
+    },
+    QrMigrating,
+    PhoneInput,
+    CodeInput {
+        phone: String,
+    },
+    PasswordInput {
+        hint: Option<String>,
+    },
+    Authorized(AccountInfo),
+}
+
+#[derive(Clone, Debug)]
+pub struct WarmBootData {
+    pub account: Option<AccountInfo>,
+    pub dialogs: Vec<DialogSummary>,
+    pub folders: Vec<ChatFolder>,
+    pub settings: UserSettings,
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedLink {
+    pub msg_id: i32,
+    pub url: String,
+    pub snippet: String,
+    pub date: i64,
+}
+
+/// Commands dispatched from the egui UI to the background Tokio worker.
+#[derive(Clone, Debug)]
+pub enum BackendCommand {
+    RefreshQr,
+    SwitchToPhoneLogin,
+    SwitchToQrLogin,
+    RequestPhoneCode {
+        phone: String,
+    },
+    SubmitPhoneCode {
+        code: String,
+    },
+    Submit2FaPassword {
+        password: String,
+    },
+    SelectChat {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        auto_download: bool,
+    },
+    LoadMoreMessages {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        offset_id: i32,
+        auto_download: bool,
+    },
+    LoadForumTopics {
+        chat_id: i64,
+    },
+    SendText {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        text: String,
+        reply_to: Option<i32>,
+    },
+    SendAttachment {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        path: PathBuf,
+        caption: String,
+        reply_to: Option<i32>,
+    },
+    SendSticker {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        sticker: StickerItem,
+        reply_to: Option<i32>,
+    },
+    EditMessage {
+        chat_id: i64,
+        msg_id: i32,
+        new_text: String,
+    },
+    DeleteMessage {
+        chat_id: i64,
+        msg_id: i32,
+    },
+    ForwardMessage {
+        from_chat_id: i64,
+        to_chat_id: i64,
+        msg_id: i32,
+    },
+    PinMessage {
+        chat_id: i64,
+        msg_id: i32,
+    },
+    UnpinMessage {
+        chat_id: i64,
+        msg_id: i32,
+    },
+    SendReaction {
+        chat_id: i64,
+        msg_id: i32,
+        emoji: Option<String>,
+    },
+    MarkAsRead {
+        chat_id: i64,
+    },
+    TogglePinDialog {
+        chat_id: i64,
+        pinned: bool,
+    },
+    ToggleArchiveDialog {
+        chat_id: i64,
+        archived: bool,
+    },
+    ToggleMuteDialog {
+        chat_id: i64,
+        muted: bool,
+    },
+    DownloadMedia {
+        chat_id: i64,
+        msg_id: i32,
+        save_to: Option<PathBuf>,
+    },
+    LoadPeerLinks {
+        chat_id: i64,
+    },
+    ClearActiveChat,
+    FetchAvatar {
+        peer_id: i64,
+    },
+    DownloadEmojiSet {
+        set: EmojiSet,
+    },
+    FetchEmojiPreviews,
+    ClearEmojiSetsCache,
+    LoadActiveSessions,
+    TerminateSession {
+        hash: i64,
+    },
+    SendTyping {
+        chat_id: i64,
+    },
+    SaveSettings(UserSettings),
+    ClearMediaCache,
+    SignOut,
+    Shutdown,
+}
+
+/// Events emitted from the Tokio backend back to the UI thread.
+#[derive(Clone, Debug)]
+pub enum BackendEvent {
+    WarmBoot(WarmBootData),
+    AuthStateChanged(AuthState),
+    Toast {
+        message: String,
+        is_error: bool,
+    },
+    DialogsBatch {
+        dialogs: Vec<DialogSummary>,
+        complete: bool,
+    },
+    FoldersLoaded(Vec<ChatFolder>),
+    ForumTopicsLoaded {
+        chat_id: i64,
+        topics: Vec<ForumTopic>,
+    },
+    MessagesLoaded {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        messages: Vec<ChatMessage>,
+        prepend: bool,
+        from_cache: bool,
+        has_more: bool,
+    },
+    PinnedMessageLoaded {
+        chat_id: i64,
+        message: Option<ChatMessage>,
+    },
+    NewMessage {
+        chat_id: i64,
+        message: ChatMessage,
+    },
+    MessageEdited {
+        chat_id: i64,
+        message: ChatMessage,
+    },
+    MessagesDeleted {
+        chat_id: Option<i64>,
+        message_ids: Vec<i32>,
+    },
+    DialogRead {
+        chat_id: i64,
+        unread_count: i32,
+    },
+    AvatarReady {
+        peer_id: i64,
+        path: PathBuf,
+    },
+    MediaDownloaded {
+        chat_id: i64,
+        msg_id: i32,
+        path: PathBuf,
+        width: Option<u32>,
+        height: Option<u32>,
+        explicit_save: bool,
+    },
+    StickersLoaded {
+        favorites: Vec<StickerItem>,
+        recent: Vec<StickerItem>,
+        packs: Vec<StickerPack>,
+    },
+    StickerThumbReady {
+        doc_id: i64,
+        path: PathBuf,
+    },
+    PeerLinksLoaded {
+        chat_id: i64,
+        links: Vec<SharedLink>,
+    },
+    CacheCleared {
+        freed_bytes: u64,
+    },
+    EmojiSetDownloadProgress {
+        set: EmojiSet,
+        progress: f32,
+    },
+    EmojiSetReady {
+        set: EmojiSet,
+    },
+    EmojiSetFailed {
+        set: EmojiSet,
+        error: String,
+    },
+    EmojiPreviewsReady,
+    EmojiSetsCacheCleared {
+        freed_bytes: u64,
+    },
+    ActiveSessionsLoaded(Vec<ActiveSessionInfo>),
+    SessionTerminated {
+        hash: i64,
+    },
+    FilePickedForSend {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        path: PathBuf,
+    },
+    FilePickedForSave {
+        chat_id: i64,
+        msg_id: i32,
+        dest_path: PathBuf,
+    },
+}
