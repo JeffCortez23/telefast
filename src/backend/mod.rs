@@ -1,0 +1,570 @@
+pub mod auth;
+pub mod dialogs;
+pub mod media;
+pub mod messages;
+pub mod updates;
+
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+
+use grammers_client::sender::{ConnectionParams, SenderPoolHandle};
+use grammers_client::{Client, SenderPool, media::Media, peer::Peer};
+use grammers_session::storages::SqliteSession;
+use grammers_session::types::{PeerAuth, PeerId, PeerRef};
+use grammers_session::updates::UpdatesLike;
+use grammers_tl_types as tl;
+use tokio::sync::{Mutex, RwLock, Semaphore, mpsc, watch};
+
+use crate::archive::Archive;
+use crate::config::AppConfig;
+use crate::emoji;
+use crate::model::{
+    AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, EventSender,
+};
+use crate::paths::AppPaths;
+
+/// Shared state owned by the Tokio backend tasks.
+pub struct BackendState {
+    pub client: Client,
+    pub session: Arc<SqliteSession>,
+    pub sender_handle: SenderPoolHandle,
+    pub config: AppConfig,
+    pub paths: AppPaths,
+    pub archive: Arc<Archive>,
+    pub events: EventSender,
+    pub cached_peers: RwLock<HashMap<i64, PeerRef>>,
+    pub peer_objects: RwLock<HashMap<i64, Peer>>,
+    pub media_index: RwLock<HashMap<(i64, i32), Media>>,
+    pub media_sem: Arc<Semaphore>,
+    pub avatar_sem: Arc<Semaphore>,
+    pub sticker_sem: Arc<Semaphore>,
+    pub active_chat_id: AtomicI64,
+    pub auto_download_limit: AtomicUsize,
+    pub updates_rx: Mutex<Option<mpsc::Receiver<UpdatesLike>>>,
+    pub updates_started: AtomicBool,
+    pub stickers_started: AtomicBool,
+    pub qr_cancel: Mutex<Option<watch::Sender<bool>>>,
+    pub phone_token: Mutex<Option<grammers_client::client::LoginToken>>,
+    pub password_token: Mutex<Option<grammers_client::client::PasswordToken>>,
+}
+
+impl BackendState {
+    /// Resolve a `PeerRef` from memory cache or session storage.
+    pub async fn resolve_peer_ref(&self, chat_id: i64) -> Option<PeerRef> {
+        if let Some(peer_ref) = self.cached_peers.read().await.get(&chat_id).copied() {
+            return Some(peer_ref);
+        }
+        let peer_id = PeerId::from_bot_api_dialog_id(chat_id)?;
+        if let Ok(Some(info)) = grammers_session::Session::peer(&*self.session, peer_id).await {
+            let auth = info.auth().unwrap_or_default();
+            let peer_ref = PeerRef { id: peer_id, auth };
+            self.cached_peers.write().await.insert(chat_id, peer_ref);
+            return Some(peer_ref);
+        }
+        Some(peer_id.to_ambient_ref())
+    }
+
+    /// Cancel any active QR polling loop.
+    pub async fn cancel_qr(&self) {
+        if let Some(cancel) = self.qr_cancel.lock().await.take() {
+            let _ = cancel.send(true);
+        }
+    }
+
+    /// Send a user-facing toast message to the UI.
+    pub fn toast(&self, message: impl Into<String>, is_error: bool) {
+        self.events.send(BackendEvent::Toast {
+            message: message.into(),
+            is_error,
+        });
+    }
+}
+
+/// Spawn the complete Tokio MTProto worker and return a command channel to drive it.
+pub fn spawn_backend(
+    rt: &tokio::runtime::Handle,
+    config: AppConfig,
+    paths: AppPaths,
+    events: EventSender,
+) -> mpsc::UnboundedSender<BackendCommand> {
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    rt.spawn(async move {
+        if let Err(err) = run_backend(config, paths, events.clone(), cmd_rx).await {
+            tracing::error!("TeleFast backend terminated with error: {err:#}");
+            events.send(BackendEvent::Toast {
+                message: format!("Connection error: {err}"),
+                is_error: true,
+            });
+        }
+    });
+    cmd_tx
+}
+
+async fn run_backend(
+    config: AppConfig,
+    paths: AppPaths,
+    events: EventSender,
+    mut cmd_rx: mpsc::UnboundedReceiver<BackendCommand>,
+) -> anyhow::Result<()> {
+    // 1. WarmBoot FIRST: open SQLite WAL archive and emit cached dialogs/folders/settings
+    //    before touching any network socket for instant startup.
+    let archive = Arc::new(Archive::open(&paths.archive_db()).await?);
+    let mut initial_peers: HashMap<i64, PeerRef> = HashMap::new();
+    let mut initial_dl_limit: usize = 28;
+    match archive.load_warm_boot().await {
+        Ok(mut warm) => {
+            initial_dl_limit = warm.settings.auto_download_limit.clamp(5, 100);
+            for dialog in &mut warm.dialogs {
+                let av = paths.avatar_path(dialog.peer_id);
+                if av.exists() {
+                    dialog.avatar_path = Some(av);
+                }
+                if let Some(peer_id) = PeerId::from_bot_api_dialog_id(dialog.peer_id) {
+                    initial_peers.insert(
+                        dialog.peer_id,
+                        PeerRef {
+                            id: peer_id,
+                            auth: PeerAuth::from_hash(dialog.access_hash),
+                        },
+                    );
+                }
+            }
+            if let Some(ref mut acct) = warm.account {
+                let av = paths.avatar_path(acct.id);
+                if av.exists() {
+                    acct.avatar_path = Some(av);
+                }
+            }
+            events.send(BackendEvent::WarmBoot(warm));
+        }
+        Err(err) => {
+            tracing::warn!("WarmBoot read failed (continuing fresh): {err}");
+        }
+    }
+
+    // 2. Open persistent MTProto session in standard OS data_dir and start SenderPool
+    //    with a generous updates channel capacity so busy channels never drop live DMs.
+    let session = Arc::new(SqliteSession::open(paths.session_file()).await?);
+    let conn_params = ConnectionParams {
+        updates_channel_capacity: NonZeroUsize::new(1024).expect("non-zero capacity"),
+        ..Default::default()
+    };
+    let pool = SenderPool::with_configuration(Arc::clone(&session), config.api_id, conn_params);
+    let sender_handle = pool.handle.thin.clone();
+    let client = Client::new(pool.handle);
+    let updates_rx = pool.updates;
+
+    tokio::spawn(async move {
+        let _ = pool.runner.run().await;
+    });
+
+    let state = Arc::new(BackendState {
+        client,
+        session,
+        sender_handle,
+        config,
+        paths,
+        archive,
+        events,
+        cached_peers: RwLock::new(initial_peers),
+        peer_objects: RwLock::new(HashMap::new()),
+        media_index: RwLock::new(HashMap::new()),
+        media_sem: Arc::new(Semaphore::new(8)),
+        avatar_sem: Arc::new(Semaphore::new(6)),
+        sticker_sem: Arc::new(Semaphore::new(6)),
+        active_chat_id: AtomicI64::new(0),
+        auto_download_limit: AtomicUsize::new(initial_dl_limit),
+        updates_rx: Mutex::new(Some(updates_rx)),
+        updates_started: AtomicBool::new(false),
+        stickers_started: AtomicBool::new(false),
+        qr_cancel: Mutex::new(None),
+        phone_token: Mutex::new(None),
+        password_token: Mutex::new(None),
+    });
+
+    // 3. Verify authorization status and either enter main chat sync or start QR login.
+    match state.client.is_authorized().await {
+        Ok(true) => {
+            on_authorized(Arc::clone(&state)).await;
+        }
+        Ok(false) => {
+            auth::spawn_qr_login(Arc::clone(&state));
+        }
+        Err(err) => {
+            tracing::warn!("Failed initial authorization check: {err}");
+            state.toast(format!("Could not reach Telegram: {err}"), true);
+            auth::spawn_qr_login(Arc::clone(&state));
+        }
+    }
+
+    // 4. Command dispatch loop (all network work spawned to avoid stalling the loop).
+    while let Some(cmd) = cmd_rx.recv().await {
+        let st = Arc::clone(&state);
+        match cmd {
+            BackendCommand::RefreshQr | BackendCommand::SwitchToQrLogin => {
+                auth::spawn_qr_login(st);
+            }
+            BackendCommand::SwitchToPhoneLogin => {
+                st.cancel_qr().await;
+                st.events
+                    .send(BackendEvent::AuthStateChanged(AuthState::PhoneInput));
+            }
+            BackendCommand::RequestPhoneCode { phone } => {
+                tokio::spawn(async move {
+                    auth::request_phone_code(st, phone).await;
+                });
+            }
+            BackendCommand::SubmitPhoneCode { code } => {
+                tokio::spawn(async move {
+                    auth::submit_phone_code(st, code).await;
+                });
+            }
+            BackendCommand::Submit2FaPassword { password } => {
+                tokio::spawn(async move {
+                    auth::submit_2fa_password(st, password).await;
+                });
+            }
+            BackendCommand::SelectChat {
+                chat_id,
+                topic_id,
+                auto_download,
+            } => {
+                st.active_chat_id.store(chat_id, Ordering::Relaxed);
+                tokio::spawn(async move {
+                    messages::select_chat(st, chat_id, topic_id, auto_download).await;
+                });
+            }
+            BackendCommand::ClearActiveChat => {
+                st.active_chat_id.store(0, Ordering::Relaxed);
+            }
+            BackendCommand::FetchAvatar { peer_id } => {
+                tokio::spawn(async move {
+                    media::download_avatar_by_id(st, peer_id).await;
+                });
+            }
+            BackendCommand::LoadMoreMessages {
+                chat_id,
+                topic_id,
+                offset_id,
+                auto_download,
+            } => {
+                tokio::spawn(async move {
+                    messages::load_more_messages(st, chat_id, topic_id, offset_id, auto_download)
+                        .await;
+                });
+            }
+            BackendCommand::LoadForumTopics { chat_id } => {
+                tokio::spawn(async move {
+                    dialogs::load_forum_topics(st, chat_id).await;
+                });
+            }
+            BackendCommand::SendText {
+                chat_id,
+                topic_id,
+                text,
+                reply_to,
+            } => {
+                tokio::spawn(async move {
+                    messages::send_text(st, chat_id, topic_id, text, reply_to).await;
+                });
+            }
+            BackendCommand::SendAttachment {
+                chat_id,
+                topic_id,
+                path,
+                caption,
+                reply_to,
+            } => {
+                tokio::spawn(async move {
+                    messages::send_attachment(st, chat_id, topic_id, path, caption, reply_to).await;
+                });
+            }
+            BackendCommand::SendSticker {
+                chat_id,
+                topic_id,
+                sticker,
+                reply_to,
+            } => {
+                tokio::spawn(async move {
+                    messages::send_sticker(st, chat_id, topic_id, sticker, reply_to).await;
+                });
+            }
+            BackendCommand::EditMessage {
+                chat_id,
+                msg_id,
+                new_text,
+            } => {
+                tokio::spawn(async move {
+                    messages::edit_message(st, chat_id, msg_id, new_text).await;
+                });
+            }
+            BackendCommand::DeleteMessage { chat_id, msg_id } => {
+                tokio::spawn(async move {
+                    messages::delete_message(st, chat_id, msg_id).await;
+                });
+            }
+            BackendCommand::ForwardMessage {
+                from_chat_id,
+                to_chat_id,
+                msg_id,
+            } => {
+                tokio::spawn(async move {
+                    messages::forward_message(st, from_chat_id, to_chat_id, msg_id).await;
+                });
+            }
+            BackendCommand::PinMessage { chat_id, msg_id } => {
+                tokio::spawn(async move {
+                    messages::set_pinned(st, chat_id, msg_id, true).await;
+                });
+            }
+            BackendCommand::UnpinMessage { chat_id, msg_id } => {
+                tokio::spawn(async move {
+                    messages::set_pinned(st, chat_id, msg_id, false).await;
+                });
+            }
+            BackendCommand::SendReaction {
+                chat_id,
+                msg_id,
+                emoji,
+            } => {
+                tokio::spawn(async move {
+                    messages::send_reaction(st, chat_id, msg_id, emoji).await;
+                });
+            }
+            BackendCommand::MarkAsRead { chat_id } => {
+                tokio::spawn(async move {
+                    messages::mark_as_read(st, chat_id).await;
+                });
+            }
+            BackendCommand::TogglePinDialog { chat_id, pinned } => {
+                tokio::spawn(async move {
+                    dialogs::toggle_pin_dialog(st, chat_id, pinned).await;
+                });
+            }
+            BackendCommand::ToggleArchiveDialog { chat_id, archived } => {
+                tokio::spawn(async move {
+                    dialogs::toggle_archive_dialog(st, chat_id, archived).await;
+                });
+            }
+            BackendCommand::ToggleMuteDialog { chat_id, muted } => {
+                tokio::spawn(async move {
+                    dialogs::toggle_mute_dialog(st, chat_id, muted).await;
+                });
+            }
+            BackendCommand::DownloadMedia {
+                chat_id,
+                msg_id,
+                save_to,
+            } => {
+                tokio::spawn(async move {
+                    media::download_message_media(st, chat_id, msg_id, save_to).await;
+                });
+            }
+            BackendCommand::LoadPeerLinks { chat_id } => {
+                tokio::spawn(async move {
+                    messages::load_peer_links(st, chat_id).await;
+                });
+            }
+            BackendCommand::DownloadEmojiSet { set } => {
+                tokio::spawn(async move {
+                    if let Err(err) =
+                        emoji::download_emoji_set(set, st.paths.clone(), st.events.clone()).await
+                    {
+                        tracing::warn!("Failed to download {} emoji set: {err:#}", set.label());
+                        st.events.send(BackendEvent::EmojiSetFailed {
+                            set,
+                            error: format!("{err}"),
+                        });
+                        st.toast(
+                            format!("Failed to download {} emoji set: {err}", set.label()),
+                            true,
+                        );
+                    }
+                });
+            }
+            BackendCommand::FetchEmojiPreviews => {
+                tokio::spawn(async move {
+                    emoji::download_emoji_previews(st.paths.clone(), st.events.clone()).await;
+                });
+            }
+            BackendCommand::ClearEmojiSetsCache => {
+                tokio::spawn(async move {
+                    match st.paths.clear_emoji_sets_cache() {
+                        Ok(freed_bytes) => {
+                            st.events
+                                .send(BackendEvent::EmojiSetsCacheCleared { freed_bytes });
+                            let mb = freed_bytes as f64 / (1024.0 * 1024.0);
+                            st.toast(format!("Cleared {mb:.1} MB of emoji sets cache"), false);
+                        }
+                        Err(err) => {
+                            st.toast(format!("Failed to clear emoji sets cache: {err}"), true);
+                        }
+                    }
+                });
+            }
+            BackendCommand::LoadActiveSessions => {
+                tokio::spawn(async move {
+                    load_active_sessions(st).await;
+                });
+            }
+            BackendCommand::TerminateSession { hash } => {
+                tokio::spawn(async move {
+                    terminate_session(st, hash).await;
+                });
+            }
+            BackendCommand::SendTyping { chat_id } => {
+                tokio::spawn(async move {
+                    messages::send_typing(st, chat_id).await;
+                });
+            }
+            BackendCommand::SaveSettings(settings) => {
+                st.auto_download_limit.store(
+                    settings.auto_download_limit.clamp(5, 100),
+                    Ordering::Relaxed,
+                );
+                tokio::spawn(async move {
+                    if let Err(err) = st.archive.save_settings(&settings).await {
+                        tracing::warn!("Failed to persist settings: {err}");
+                    }
+                });
+            }
+            BackendCommand::ClearMediaCache => {
+                tokio::spawn(async move {
+                    match st.paths.clear_cache() {
+                        Ok(freed_bytes) => {
+                            st.events.send(BackendEvent::CacheCleared { freed_bytes });
+                            let mb = freed_bytes as f64 / (1024.0 * 1024.0);
+                            st.toast(format!("Cleared {mb:.1} MB of local cache"), false);
+                        }
+                        Err(err) => {
+                            st.toast(format!("Failed to clear cache: {err}"), true);
+                        }
+                    }
+                });
+            }
+            BackendCommand::SignOut => {
+                st.cancel_qr().await;
+                let _ = st.client.sign_out().await;
+                let _ = st.archive.clear_account_data().await;
+                st.stickers_started.store(false, Ordering::SeqCst);
+                st.cached_peers.write().await.clear();
+                st.peer_objects.write().await.clear();
+                st.media_index.write().await.clear();
+                st.toast("Signed out", false);
+                auth::spawn_qr_login(st);
+            }
+            BackendCommand::Shutdown => {
+                st.cancel_qr().await;
+                st.client.disconnect();
+                break;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Invoked once the session is authorized (on startup or after QR/phone/2FA login).
+pub async fn on_authorized(state: Arc<BackendState>) {
+    state.cancel_qr().await;
+
+    let account = match state.client.get_me().await {
+        Ok(me) => {
+            let peer_id = me.id().bot_api_dialog_id_unchecked();
+            let avatar_path = state.paths.avatar_path(peer_id);
+            let info = AccountInfo {
+                id: peer_id,
+                first_name: me.first_name().unwrap_or_default().to_owned(),
+                last_name: me.last_name().unwrap_or_default().to_owned(),
+                username: me.username().map(str::to_owned),
+                phone: me.phone().map(str::to_owned),
+                avatar_path: avatar_path.exists().then_some(avatar_path),
+            };
+            let _ = state.archive.save_account(&info).await;
+            // Download self avatar in background.
+            let peer = Peer::User(me);
+            let st_av = Arc::clone(&state);
+            tokio::spawn(async move {
+                media::download_peer_avatar(st_av, peer_id, peer).await;
+            });
+            info
+        }
+        Err(err) => {
+            tracing::warn!("get_me failed after auth: {err}");
+            AccountInfo::default()
+        }
+    };
+
+    state
+        .events
+        .send(BackendEvent::AuthStateChanged(AuthState::Authorized(
+            account,
+        )));
+
+    // Start live MTProto update stream once.
+    if !state.updates_started.swap(true, Ordering::SeqCst)
+        && let Some(rx) = state.updates_rx.lock().await.take()
+    {
+        updates::spawn_updates_loop(Arc::clone(&state), rx);
+    }
+
+    // Load dialogs + folders progressively. Stickers are spawned ONLY AFTER initial
+    // dialogs sync completes so they never contend for the MTProto socket at boot.
+    dialogs::spawn_load_dialogs(state);
+}
+
+async fn load_active_sessions(state: Arc<BackendState>) {
+    let req = tl::functions::account::GetAuthorizations {};
+    match state.client.invoke(&req).await {
+        Ok(tl::enums::account::Authorizations::Authorizations(res)) => {
+            let mut list: Vec<ActiveSessionInfo> = res
+                .authorizations
+                .into_iter()
+                .map(|a| {
+                    let tl::enums::Authorization::Authorization(auth) = a;
+                    ActiveSessionInfo {
+                        hash: auth.hash,
+                        device_model: auth.device_model,
+                        platform: auth.platform,
+                        system_version: auth.system_version,
+                        app_name: auth.app_name,
+                        app_version: auth.app_version,
+                        country: auth.country,
+                        ip: auth.ip,
+                        date_active: i64::from(auth.date_active),
+                        current: auth.current,
+                    }
+                })
+                .collect();
+            list.sort_by(|a, b| {
+                b.current
+                    .cmp(&a.current)
+                    .then_with(|| b.date_active.cmp(&a.date_active))
+            });
+            state
+                .events
+                .send(BackendEvent::ActiveSessionsLoaded(list));
+        }
+        Err(err) => {
+            tracing::warn!("Failed to fetch active sessions: {err}");
+            state.toast(format!("Could not load active sessions: {err}"), true);
+        }
+    }
+}
+
+async fn terminate_session(state: Arc<BackendState>, hash: i64) {
+    let req = tl::functions::account::ResetAuthorization { hash };
+    match state.client.invoke(&req).await {
+        Ok(_) => {
+            state
+                .events
+                .send(BackendEvent::SessionTerminated { hash });
+            state.toast("Session terminated", false);
+        }
+        Err(err) => {
+            state.toast(format!("Could not terminate session: {err}"), true);
+        }
+    }
+}

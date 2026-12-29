@@ -1,0 +1,1061 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use grammers_client::media::Media;
+use grammers_client::message::{InputMessage, InputReactions, Message};
+use grammers_session::types::PeerRef;
+use grammers_tl_types as tl;
+
+use crate::backend::{BackendState, media};
+use crate::model::{
+    BackendEvent, ChatMessage, MediaKind, ReactionItem, SharedLink, StickerItem,
+};
+use crate::paths::AppPaths;
+
+static RANDOM_ID_SEQ: AtomicI64 = AtomicI64::new(1);
+
+fn next_random_id() -> i64 {
+    let now = jiff::Timestamp::now().as_nanosecond() as i64;
+    now.wrapping_add(RANDOM_ID_SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Minimum number of photo/sticker previews pre-downloaded per chat.
+const AUTO_DOWNLOAD_PREVIEW_LIMIT: usize = 28;
+
+/// SQLite-first chat opening (`<1ms` paint from cache) followed by MTProto refresh,
+/// pinned message lookup, and automatic preview pre-downloading.
+pub async fn select_chat(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    auto_download: bool,
+) {
+    // 1. Instant local cache load (<1ms), reconciling any cached local media paths on disk.
+    if let Ok(mut cached) = state.archive.load_messages(chat_id, topic_id, 100).await
+        && !cached.is_empty()
+    {
+        reconcile_cached_media_paths(&mut cached, &state.paths);
+        state.events.send(BackendEvent::MessagesLoaded {
+            chat_id,
+            topic_id,
+            messages: cached,
+            prepend: false,
+            from_cache: true,
+            has_more: true,
+        });
+    }
+
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+
+    // 2. Load pinned message for top conversation banner.
+    let st_pin = Arc::clone(&state);
+    tokio::spawn(async move {
+        load_pinned_message(st_pin, chat_id, peer_ref).await;
+    });
+
+    // 3. Fetch fresh messages from MTProto.
+    let fetched = fetch_messages_page(&state, chat_id, peer_ref, topic_id, 0, 50).await;
+    match fetched {
+        Ok((msgs, media_entries, has_more)) => {
+            if !media_entries.is_empty() {
+                let mut idx = state.media_index.write().await;
+                for (key, m) in media_entries {
+                    idx.insert(key, m);
+                }
+            }
+            let _ = state.archive.upsert_messages(&msgs).await;
+            state.events.send(BackendEvent::MessagesLoaded {
+                chat_id,
+                topic_id,
+                messages: msgs.clone(),
+                prepend: false,
+                from_cache: false,
+                has_more,
+            });
+            if auto_download {
+                trigger_preview_predownloads(&state, &msgs);
+            }
+        }
+        Err(err) => {
+            tracing::warn!("Failed to load messages for {chat_id}: {err}");
+        }
+    }
+}
+
+/// Paginate older messages backward from `offset_id`.
+pub async fn load_more_messages(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    offset_id: i32,
+    auto_download: bool,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    match fetch_messages_page(&state, chat_id, peer_ref, topic_id, offset_id, 40).await {
+        Ok((msgs, media_entries, has_more)) => {
+            if !media_entries.is_empty() {
+                let mut idx = state.media_index.write().await;
+                for (key, m) in media_entries {
+                    idx.insert(key, m);
+                }
+            }
+            let _ = state.archive.upsert_messages(&msgs).await;
+            state.events.send(BackendEvent::MessagesLoaded {
+                chat_id,
+                topic_id,
+                messages: msgs.clone(),
+                prepend: true,
+                from_cache: false,
+                has_more,
+            });
+            if auto_download {
+                trigger_preview_predownloads(&state, &msgs);
+            }
+        }
+        Err(err) => {
+            tracing::warn!("Failed to load older messages for {chat_id}: {err}");
+        }
+    }
+}
+
+/// Silently prefetch latest messages for top dialogs into SQLite archive.
+pub async fn prefetch_chat_messages(state: &BackendState, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    if let Ok((msgs, _, _)) = fetch_messages_page(state, chat_id, peer_ref, None, 0, 25).await {
+        let _ = state.archive.upsert_messages(&msgs).await;
+    }
+}
+
+async fn fetch_messages_page(
+    state: &BackendState,
+    chat_id: i64,
+    peer_ref: PeerRef,
+    topic_id: Option<i32>,
+    offset_id: i32,
+    limit: usize,
+) -> Result<(Vec<ChatMessage>, Vec<((i64, i32), Media)>, bool), grammers_client::InvocationError> {
+    let mut raw_messages = Vec::with_capacity(limit);
+
+    if let Some(tid) = topic_id {
+        let req = tl::functions::messages::GetReplies {
+            peer: peer_ref.into(),
+            msg_id: tid,
+            offset_id,
+            offset_date: 0,
+            add_offset: 0,
+            limit: limit as i32,
+            max_id: 0,
+            min_id: 0,
+            hash: 0,
+        };
+        let res = state.client.invoke(&req).await?;
+        let (tl_msgs, tl_users, tl_chats) = unpack_tl_messages(res);
+        let names = build_sender_name_map(&tl_users, &tl_chats);
+        let has_more = !tl_msgs.is_empty();
+        let mut media_entries = Vec::new();
+        for raw_m in tl_msgs {
+            if let Some((cm, maybe_media)) =
+                convert_raw_tl_message(&raw_m, chat_id, Some(tid), &names, &state.paths)
+            {
+                if let Some(m) = maybe_media {
+                    media_entries.push(((chat_id, cm.id), m));
+                }
+                raw_messages.push(cm);
+            }
+        }
+        raw_messages.reverse();
+        populate_reply_previews(&mut raw_messages);
+        return Ok((raw_messages, media_entries, has_more));
+    }
+
+    let mut iter = state.client.iter_messages(peer_ref).limit(limit);
+    if offset_id > 0 {
+        iter = iter.offset_id(offset_id);
+    }
+
+    let mut media_entries = Vec::new();
+    while let Some(msg) = iter.next().await? {
+        if let Some(m) = msg.media() {
+            media_entries.push(((chat_id, msg.id()), m));
+        }
+        raw_messages.push(convert_message(&msg, chat_id, None, &state.paths));
+    }
+
+    // Do not stop pagination just because Telegram filtered out 1-2 empty/service messages:
+    // only mark `has_more = false` when the server genuinely returns zero older messages.
+    let has_more = !raw_messages.is_empty();
+    raw_messages.reverse();
+    populate_reply_previews(&mut raw_messages);
+    Ok((raw_messages, media_entries, has_more))
+}
+
+fn reconcile_cached_media_paths(messages: &mut [ChatMessage], paths: &AppPaths) {
+    for msg in messages {
+        match &mut msg.media {
+            MediaKind::Photo {
+                width,
+                height,
+                local_path,
+            } if local_path.as_ref().is_none_or(|p| !p.exists()) => {
+                let p = paths.media_path(msg.chat_id, msg.id, "jpg");
+                if p.exists() {
+                    if let Ok((rw, rh)) = image::image_dimensions(&p) {
+                        *width = rw;
+                        *height = rh;
+                    }
+                    *local_path = Some(p);
+                } else {
+                    *local_path = None;
+                }
+            }
+            MediaKind::Sticker {
+                doc_id,
+                width,
+                height,
+                local_path,
+                ..
+            } if local_path.as_ref().is_none_or(|p| !p.exists()) => {
+                let p = paths.sticker_png_path(*doc_id);
+                if p.exists() {
+                    if let Ok((rw, rh)) = image::image_dimensions(&p) {
+                        *width = rw;
+                        *height = rh;
+                    }
+                    *local_path = Some(p);
+                } else {
+                    *local_path = None;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn unpack_tl_messages(
+    res: tl::enums::messages::Messages,
+) -> (
+    Vec<tl::enums::Message>,
+    Vec<tl::enums::User>,
+    Vec<tl::enums::Chat>,
+) {
+    match res {
+        tl::enums::messages::Messages::Messages(m) => (m.messages, m.users, m.chats),
+        tl::enums::messages::Messages::Slice(m) => (m.messages, m.users, m.chats),
+        tl::enums::messages::Messages::ChannelMessages(m) => (m.messages, m.users, m.chats),
+        tl::enums::messages::Messages::NotModified(_) => (Vec::new(), Vec::new(), Vec::new()),
+    }
+}
+
+fn build_sender_name_map(
+    users: &[tl::enums::User],
+    chats: &[tl::enums::Chat],
+) -> HashMap<i64, String> {
+    let mut map = HashMap::new();
+    for u in users {
+        if let tl::enums::User::User(u) = u {
+            let full = format!(
+                "{} {}",
+                u.first_name.as_deref().unwrap_or(""),
+                u.last_name.as_deref().unwrap_or("")
+            )
+            .trim()
+            .to_owned();
+            if !full.is_empty() {
+                map.insert(u.id, full);
+            }
+        }
+    }
+    for c in chats {
+        match c {
+            tl::enums::Chat::Chat(ch) => {
+                map.insert(ch.id, ch.title.clone());
+            }
+            tl::enums::Chat::Channel(ch) => {
+                map.insert(ch.id, ch.title.clone());
+            }
+            _ => {}
+        }
+    }
+    map
+}
+
+fn populate_reply_previews(messages: &mut [ChatMessage]) {
+    let lookup: HashMap<i32, String> = messages
+        .iter()
+        .map(|m| {
+            let snippet = if !m.text.trim().is_empty() {
+                m.text.replace('\n', " ")
+            } else {
+                match &m.media {
+                    MediaKind::Photo { .. } => "📷 Photo".to_owned(),
+                    MediaKind::Sticker { emoji, .. } => format!("{emoji} Sticker"),
+                    MediaKind::Video { .. } => "🎬 Video".to_owned(),
+                    MediaKind::Audio { .. } => "🎵 Audio".to_owned(),
+                    MediaKind::Document { file_name, .. } => format!("📎 {file_name}"),
+                    _ => "Message".to_owned(),
+                }
+            };
+            (m.id, format!("{}: {}", m.sender_name, snippet))
+        })
+        .collect();
+
+    for msg in messages.iter_mut() {
+        if let Some(rid) = msg.reply_to_id
+            && msg.reply_preview.is_none()
+            && let Some(preview) = lookup.get(&rid)
+        {
+            msg.reply_preview = Some(preview.clone());
+        }
+    }
+}
+
+/// Convert a high-level `grammers_client::message::Message` into our UI `ChatMessage`.
+pub fn convert_message(
+    msg: &Message,
+    chat_id: i64,
+    topic_override: Option<i32>,
+    paths: &AppPaths,
+) -> ChatMessage {
+    let sender_name = msg
+        .sender()
+        .and_then(|p| match p {
+            grammers_client::peer::Peer::User(u) => {
+                let full = u.full_name();
+                if full.trim().is_empty() {
+                    u.username().map(|un| format!("@{un}"))
+                } else {
+                    Some(full)
+                }
+            }
+            other => other.name().map(str::to_owned),
+        })
+        .unwrap_or_else(|| {
+            if msg.outgoing() {
+                "You".to_owned()
+            } else {
+                "User".to_owned()
+            }
+        });
+
+    let topic_id = topic_override.or_else(|| {
+        msg.reply_header().and_then(|rh| {
+            let tl::enums::MessageReplyHeader::Header(h) = rh else {
+                return None;
+            };
+            if h.forum_topic {
+                h.reply_to_top_id.or(h.reply_to_msg_id)
+            } else {
+                h.reply_to_top_id
+            }
+        })
+    });
+
+    let forwarded_from = msg.forward_header().and_then(|fwd| {
+        let tl::enums::MessageFwdHeader::Header(h) = fwd;
+        h.from_name
+            .or(h.post_author)
+            .or_else(|| h.from_id.map(|_| "Forwarded".to_owned()))
+    });
+
+    let reactions = extract_reactions(&msg.raw);
+    let media_kind = convert_media(msg.media().as_ref(), chat_id, msg.id(), paths);
+
+    ChatMessage {
+        id: msg.id(),
+        chat_id,
+        topic_id,
+        sender_id: msg.sender_id().and_then(|id| id.bot_api_dialog_id()),
+        sender_name,
+        outgoing: msg.outgoing(),
+        text: msg.text().to_owned(),
+        date: msg.date().as_second(),
+        edited: msg.edit_date().is_some(),
+        pinned: msg.pinned(),
+        reply_to_id: msg.reply_to_message_id(),
+        reply_preview: None,
+        forwarded_from,
+        media: media_kind,
+        reactions,
+        views: msg.view_count(),
+    }
+}
+
+fn convert_raw_tl_message(
+    raw: &tl::enums::Message,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    names: &HashMap<i64, String>,
+    paths: &AppPaths,
+) -> Option<(ChatMessage, Option<Media>)> {
+    let tl::enums::Message::Message(m) = raw else {
+        return None;
+    };
+    let sender_bare_id = m.from_id.as_ref().map(|p| match p {
+        tl::enums::Peer::User(u) => u.user_id,
+        tl::enums::Peer::Chat(c) => c.chat_id,
+        tl::enums::Peer::Channel(ch) => ch.channel_id,
+    });
+    let sender_name = sender_bare_id
+        .and_then(|id| names.get(&id).cloned())
+        .unwrap_or_else(|| {
+            if m.out {
+                "You".to_owned()
+            } else {
+                "Member".to_owned()
+            }
+        });
+    let reply_to_id = m.reply_to.as_ref().and_then(|r| match r {
+        tl::enums::MessageReplyHeader::Header(h) => h.reply_to_msg_id,
+        _ => None,
+    });
+    let forwarded_from = m.fwd_from.as_ref().and_then(|fwd| {
+        let tl::enums::MessageFwdHeader::Header(h) = fwd;
+        h.from_name.clone().or_else(|| h.post_author.clone())
+    });
+    let media_obj = m.media.clone().and_then(Media::from_raw);
+    let media_kind = convert_media(media_obj.as_ref(), chat_id, m.id, paths);
+    let reactions = extract_reactions(raw);
+
+    Some((
+        ChatMessage {
+            id: m.id,
+            chat_id,
+            topic_id,
+            sender_id: sender_bare_id,
+            sender_name,
+            outgoing: m.out,
+            text: m.message.clone(),
+            date: i64::from(m.date),
+            edited: m.edit_date.is_some(),
+            pinned: m.pinned,
+            reply_to_id,
+            reply_preview: None,
+            forwarded_from,
+            media: media_kind,
+            reactions,
+            views: m.views,
+        },
+        media_obj,
+    ))
+}
+
+fn extract_reactions(raw: &tl::enums::Message) -> Vec<ReactionItem> {
+    let tl::enums::Message::Message(m) = raw else {
+        return Vec::new();
+    };
+    let Some(tl::enums::MessageReactions::Reactions(r)) = &m.reactions else {
+        return Vec::new();
+    };
+    r.results
+        .iter()
+        .filter_map(|rc| {
+            let tl::enums::ReactionCount::Count(c) = rc;
+            match &c.reaction {
+                tl::enums::Reaction::Emoji(e) => Some(ReactionItem {
+                    emoji: e.emoticon.clone(),
+                    count: c.count,
+                    chosen: c.chosen_order.is_some(),
+                }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn convert_media(
+    media_opt: Option<&Media>,
+    chat_id: i64,
+    msg_id: i32,
+    paths: &AppPaths,
+) -> MediaKind {
+    let Some(media_obj) = media_opt else {
+        return MediaKind::None;
+    };
+    match media_obj {
+        Media::Photo(photo) => {
+            let cached = paths.media_path(chat_id, msg_id, "jpg");
+            let local_path = cached.exists().then_some(cached);
+            let (mut w, mut h) = photo_dimensions(photo);
+            if let Some(ref p) = local_path
+                && let Ok((rw, rh)) = image::image_dimensions(p)
+            {
+                w = rw;
+                h = rh;
+            }
+            MediaKind::Photo {
+                width: w,
+                height: h,
+                local_path,
+            }
+        }
+        Media::Sticker(st) => {
+            let doc_id = st.document.id();
+            let cached = paths.sticker_png_path(doc_id);
+            let local_path = cached.exists().then_some(cached);
+            let is_video = st
+                .document
+                .mime_type()
+                .is_some_and(|m| m.starts_with("video/"));
+            let (mut w, mut h) = st
+                .document
+                .resolution()
+                .map(|(rw, rh)| (rw.max(1) as u32, rh.max(1) as u32))
+                .unwrap_or((192, 192));
+            if let Some(ref p) = local_path
+                && let Ok((rw, rh)) = image::image_dimensions(p)
+            {
+                w = rw;
+                h = rh;
+            }
+            MediaKind::Sticker {
+                doc_id,
+                emoji: st.emoji().to_owned(),
+                width: w,
+                height: h,
+                is_animated: st.is_animated(),
+                is_video,
+                local_path,
+            }
+        }
+        Media::Document(doc) => {
+            let mime = doc
+                .mime_type()
+                .unwrap_or("application/octet-stream")
+                .to_owned();
+            let file_name = doc
+                .name()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("attachment")
+                .to_owned();
+            let size_bytes = doc.size().unwrap_or(0) as u64;
+            let ext = file_name.rsplit('.').next().unwrap_or("bin");
+            let cached = paths.media_path(chat_id, msg_id, ext);
+            let local_path = cached.exists().then_some(cached);
+
+            if mime.starts_with("video/") {
+                let (w, h) = doc
+                    .resolution()
+                    .map(|(rw, rh)| (rw.max(1) as u32, rh.max(1) as u32))
+                    .unwrap_or((320, 240));
+                MediaKind::Video {
+                    file_name,
+                    duration_secs: doc.duration().unwrap_or(0.0) as u32,
+                    width: w,
+                    height: h,
+                    size_bytes,
+                    local_path,
+                }
+            } else if mime.starts_with("audio/") {
+                MediaKind::Audio {
+                    file_name,
+                    title: doc.audio_title().map(str::to_owned),
+                    performer: doc.performer().map(str::to_owned),
+                    duration_secs: doc.duration().unwrap_or(0.0) as u32,
+                    size_bytes,
+                    local_path,
+                }
+            } else {
+                MediaKind::Document {
+                    file_name,
+                    mime_type: mime,
+                    size_bytes,
+                    local_path,
+                }
+            }
+        }
+        Media::WebPage(wp) => match &wp.raw.webpage {
+            tl::enums::WebPage::Page(p) => MediaKind::WebPage {
+                title: p.title.clone().unwrap_or_else(|| p.display_url.clone()),
+                site_name: p.site_name.clone().unwrap_or_default(),
+                url: p.url.clone(),
+            },
+            _ => MediaKind::None,
+        },
+        _ => MediaKind::None,
+    }
+}
+
+fn photo_dimensions(photo: &grammers_client::media::Photo) -> (u32, u32) {
+    let mut best = (320u32, 240u32);
+    let mut max_area = 0u64;
+    if let Some(tl::enums::Photo::Photo(raw)) = &photo.raw.photo {
+        for sz in &raw.sizes {
+            let (w, h) = match sz {
+                tl::enums::PhotoSize::Size(s) => (s.w.max(1) as u32, s.h.max(1) as u32),
+                tl::enums::PhotoSize::PhotoCachedSize(s) => (s.w.max(1) as u32, s.h.max(1) as u32),
+                tl::enums::PhotoSize::Progressive(s) => (s.w.max(1) as u32, s.h.max(1) as u32),
+                _ => continue,
+            };
+            let area = u64::from(w) * u64::from(h);
+            if area > max_area {
+                max_area = area;
+                best = (w, h);
+            }
+        }
+    }
+    best
+}
+
+/// Automatically pre-download photo/sticker previews per chat into
+/// internal cache (`save_to = None` -> `explicit_save = false`, never shows a toast!).
+fn trigger_preview_predownloads(state: &Arc<BackendState>, msgs: &[ChatMessage]) {
+    let limit = state
+        .auto_download_limit
+        .load(Ordering::Relaxed)
+        .max(AUTO_DOWNLOAD_PREVIEW_LIMIT.min(10));
+    let mut queued = 0usize;
+    for msg in msgs.iter().rev() {
+        if queued >= limit {
+            break;
+        }
+        let needs_download = match &msg.media {
+            MediaKind::Photo { local_path, .. } => local_path.is_none(),
+            MediaKind::Sticker { local_path, .. } => local_path.is_none(),
+            _ => false,
+        };
+        if needs_download {
+            queued += 1;
+            let st = Arc::clone(state);
+            let cid = msg.chat_id;
+            let mid = msg.id;
+            tokio::spawn(async move {
+                media::download_message_media(st, cid, mid, None).await;
+            });
+        }
+    }
+}
+
+/// Fetch latest pinned message using `InputMessagesFilterPinned`.
+async fn load_pinned_message(state: Arc<BackendState>, chat_id: i64, peer_ref: PeerRef) {
+    let mut iter = state
+        .client
+        .search_messages(peer_ref)
+        .filter(tl::enums::MessagesFilter::InputMessagesFilterPinned)
+        .limit(1);
+
+    let pinned = match iter.next().await {
+        Ok(Some(msg)) => Some(convert_message(&msg, chat_id, None, &state.paths)),
+        _ => state
+            .client
+            .get_pinned_message(peer_ref)
+            .await
+            .ok()
+            .flatten()
+            .map(|m| convert_message(&m, chat_id, None, &state.paths)),
+    };
+
+    state.events.send(BackendEvent::PinnedMessageLoaded {
+        chat_id,
+        message: pinned,
+    });
+}
+
+/// Broadcast a standard MTProto typing indicator to the active conversation.
+pub async fn send_typing(state: Arc<BackendState>, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let req = tl::functions::messages::SetTyping {
+        peer: peer_ref.into(),
+        top_msg_id: None,
+        action: tl::enums::SendMessageAction::SendMessageTypingAction,
+    };
+    let _ = state.client.invoke(&req).await;
+}
+
+pub async fn send_text(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    text: String,
+    reply_to: Option<i32>,
+) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        state.toast("Chat not resolved yet", true);
+        return;
+    };
+
+    if let Some(tid) = topic_id {
+        let req = tl::functions::messages::SendMessage {
+            no_webpage: false,
+            silent: false,
+            background: false,
+            clear_draft: true,
+            noforwards: false,
+            update_stickersets_order: false,
+            invert_media: false,
+            allow_paid_floodskip: false,
+            peer: peer_ref.into(),
+            reply_to: Some(
+                tl::types::InputReplyToMessage {
+                    reply_to_msg_id: reply_to.unwrap_or(tid),
+                    top_msg_id: Some(tid),
+                    reply_to_peer_id: None,
+                    quote_text: None,
+                    quote_entities: None,
+                    quote_offset: None,
+                    monoforum_peer_id: None,
+                    todo_item_id: None,
+                    poll_option: None,
+                }
+                .into(),
+            ),
+            message: trimmed.to_owned(),
+            random_id: next_random_id(),
+            reply_markup: None,
+            entities: None,
+            schedule_date: None,
+            schedule_repeat_period: None,
+            send_as: None,
+            quick_reply_shortcut: None,
+            effect: None,
+            allow_paid_stars: None,
+            suggested_post: None,
+            rich_message: None,
+        };
+        match state.client.invoke(&req).await {
+            Ok(_) => {
+                // Reload topic tail so the newly sent message appears cleanly.
+                select_chat(state, chat_id, Some(tid), true).await;
+            }
+            Err(err) => {
+                state.toast(format!("Failed to send message: {err}"), true);
+            }
+        }
+        return;
+    }
+
+    let input = InputMessage::new()
+        .text(trimmed)
+        .reply_to(reply_to)
+        .clear_draft(true);
+
+    match state.client.send_message(peer_ref, input).await {
+        Ok(sent) => {
+            let cm = convert_message(&sent, chat_id, None, &state.paths);
+            let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+            state.events.send(BackendEvent::NewMessage {
+                chat_id,
+                message: cm,
+            });
+        }
+        Err(err) => {
+            state.toast(format!("Failed to send message: {err}"), true);
+        }
+    }
+}
+
+pub async fn send_attachment(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    path: PathBuf,
+    caption: String,
+    reply_to: Option<i32>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+
+    state.toast(
+        format!(
+            "Uploading {}...",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".to_owned())
+        ),
+        false,
+    );
+
+    let uploaded = match state.client.upload_file(&path).await {
+        Ok(u) => u,
+        Err(err) => {
+            state.toast(format!("Upload failed: {err}"), true);
+            return;
+        }
+    };
+
+    let is_image = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp"
+            )
+        });
+
+    let effective_reply = reply_to.or(topic_id);
+    let mut input = InputMessage::new()
+        .text(caption.trim())
+        .reply_to(effective_reply);
+    input = if is_image {
+        input.photo(uploaded)
+    } else {
+        input.file(uploaded)
+    };
+
+    match state.client.send_message(peer_ref, input).await {
+        Ok(sent) => {
+            if let Some(m) = sent.media() {
+                state.media_index.write().await.insert((chat_id, sent.id()), m);
+            }
+            let cm = convert_message(&sent, chat_id, topic_id, &state.paths);
+            let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+            state.events.send(BackendEvent::NewMessage {
+                chat_id,
+                message: cm.clone(),
+            });
+            if matches!(cm.media, MediaKind::Photo { .. }) {
+                media::download_message_media(state, chat_id, cm.id, None).await;
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Failed to send attachment: {err}"), true);
+        }
+    }
+}
+
+pub async fn send_sticker(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    sticker: StickerItem,
+    reply_to: Option<i32>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+
+    let media_input = tl::enums::InputMedia::Document(tl::types::InputMediaDocument {
+        spoiler: false,
+        id: tl::enums::InputDocument::Document(tl::types::InputDocument {
+            id: sticker.doc_id,
+            access_hash: sticker.access_hash,
+            file_reference: sticker.file_reference,
+        }),
+        video_cover: None,
+        video_timestamp: None,
+        ttl_seconds: None,
+        query: None,
+    });
+
+    let effective_reply = reply_to.or(topic_id);
+    let input = InputMessage::new()
+        .media(media_input)
+        .reply_to(effective_reply);
+
+    match state.client.send_message(peer_ref, input).await {
+        Ok(sent) => {
+            if let Some(m) = sent.media() {
+                state.media_index.write().await.insert((chat_id, sent.id()), m);
+            }
+            let cm = convert_message(&sent, chat_id, topic_id, &state.paths);
+            let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+            state.events.send(BackendEvent::NewMessage {
+                chat_id,
+                message: cm,
+            });
+        }
+        Err(err) => {
+            state.toast(format!("Failed to send sticker: {err}"), true);
+        }
+    }
+}
+
+pub async fn edit_message(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    msg_id: i32,
+    new_text: String,
+) {
+    let trimmed = new_text.trim().to_owned();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+
+    match state
+        .client
+        .edit_message(peer_ref, msg_id, trimmed.as_str())
+        .await
+    {
+        Ok(()) => {
+            if let Ok(mut msgs) = state.client.get_messages_by_id(peer_ref, &[msg_id]).await
+                && let Some(Some(updated)) = msgs.pop()
+            {
+                let cm = convert_message(&updated, chat_id, None, &state.paths);
+                let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+                state.events.send(BackendEvent::MessageEdited {
+                    chat_id,
+                    message: cm,
+                });
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Could not edit message: {err}"), true);
+        }
+    }
+}
+
+pub async fn delete_message(state: Arc<BackendState>, chat_id: i64, msg_id: i32) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    match state.client.delete_messages(peer_ref, &[msg_id]).await {
+        Ok(_) => {
+            let _ = state.archive.delete_messages(Some(chat_id), &[msg_id]).await;
+            state.events.send(BackendEvent::MessagesDeleted {
+                chat_id: Some(chat_id),
+                message_ids: vec![msg_id],
+            });
+        }
+        Err(err) => {
+            state.toast(format!("Could not delete message: {err}"), true);
+        }
+    }
+}
+
+pub async fn forward_message(
+    state: Arc<BackendState>,
+    from_chat_id: i64,
+    to_chat_id: i64,
+    msg_id: i32,
+) {
+    let Some(from_ref) = state.resolve_peer_ref(from_chat_id).await else {
+        return;
+    };
+    let Some(to_ref) = state.resolve_peer_ref(to_chat_id).await else {
+        return;
+    };
+
+    match state
+        .client
+        .forward_messages(to_ref, &[msg_id], from_ref)
+        .await
+    {
+        Ok(forwarded) => {
+            state.toast("Message forwarded", false);
+            for item in forwarded.into_iter().flatten() {
+                let cm = convert_message(&item, to_chat_id, None, &state.paths);
+                let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+                state.events.send(BackendEvent::NewMessage {
+                    chat_id: to_chat_id,
+                    message: cm,
+                });
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Forward failed: {err}"), true);
+        }
+    }
+}
+
+pub async fn set_pinned(state: Arc<BackendState>, chat_id: i64, msg_id: i32, pin: bool) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let res = if pin {
+        state.client.pin_message(peer_ref, msg_id).await
+    } else {
+        state.client.unpin_message(peer_ref, msg_id).await
+    };
+    match res {
+        Ok(()) => {
+            load_pinned_message(state, chat_id, peer_ref).await;
+        }
+        Err(err) => {
+            state.toast(format!("Could not update pin: {err}"), true);
+        }
+    }
+}
+
+pub async fn send_reaction(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    msg_id: i32,
+    emoji: Option<String>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let reactions = match emoji {
+        Some(em) => InputReactions::emoticon(em).add_to_recent(),
+        None => InputReactions::remove(),
+    };
+    if let Err(err) = state
+        .client
+        .send_reactions(peer_ref, msg_id, reactions)
+        .await
+    {
+        state.toast(format!("Reaction failed: {err}"), true);
+    } else if let Ok(mut msgs) = state.client.get_messages_by_id(peer_ref, &[msg_id]).await
+        && let Some(Some(updated)) = msgs.pop()
+    {
+        let cm = convert_message(&updated, chat_id, None, &state.paths);
+        let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+        state.events.send(BackendEvent::MessageEdited {
+            chat_id,
+            message: cm,
+        });
+    }
+}
+
+pub async fn mark_as_read(state: Arc<BackendState>, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let _ = state.client.mark_as_read(peer_ref).await;
+}
+
+/// Fetch shared URLs in a chat for the right-hand Info / Links panel.
+pub async fn load_peer_links(state: Arc<BackendState>, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let mut iter = state
+        .client
+        .search_messages(peer_ref)
+        .filter(tl::enums::MessagesFilter::InputMessagesFilterUrl)
+        .limit(30);
+
+    let mut links = Vec::new();
+    while let Ok(Some(msg)) = iter.next().await {
+        let text = msg.text();
+        if let Some(url) = extract_first_url(text) {
+            links.push(SharedLink {
+                msg_id: msg.id(),
+                url,
+                snippet: text.replace('\n', " ").chars().take(80).collect(),
+                date: msg.date().as_second(),
+            });
+        }
+    }
+    state
+        .events
+        .send(BackendEvent::PeerLinksLoaded { chat_id, links });
+}
+
+fn extract_first_url(text: &str) -> Option<String> {
+    for word in text.split_whitespace() {
+        let trimmed = word.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | '.'));
+        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            return Some(trimmed.to_owned());
+        }
+    }
+    None
+}
