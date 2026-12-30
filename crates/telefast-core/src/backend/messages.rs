@@ -275,6 +275,13 @@ fn reconcile_cached_media_paths(messages: &mut [ChatMessage], paths: &AppPaths) 
                     *local_path = None;
                 }
             }
+            MediaKind::Video { thumb_path, .. }
+            | MediaKind::Document { thumb_path, .. }
+                if thumb_path.as_ref().is_none_or(|p| !p.exists()) =>
+            {
+                let p = paths.media_thumb_path(msg.chat_id, msg.id);
+                *thumb_path = p.exists().then_some(p);
+            }
             _ => {}
         }
     }
@@ -882,6 +889,8 @@ fn convert_media(
             let ext = file_name.rsplit('.').next().unwrap_or("bin");
             let cached = paths.media_path(chat_id, msg_id, ext);
             let local_path = cached.exists().then_some(cached);
+            let thumb_candidate = paths.media_thumb_path(chat_id, msg_id);
+            let thumb_path = thumb_candidate.exists().then_some(thumb_candidate);
 
             if mime.starts_with("video/") {
                 let (w, h) = doc
@@ -895,6 +904,7 @@ fn convert_media(
                     height: h,
                     size_bytes,
                     local_path,
+                    thumb_path,
                 }
             } else if mime.starts_with("audio/") {
                 MediaKind::Audio {
@@ -911,6 +921,7 @@ fn convert_media(
                     mime_type: mime,
                     size_bytes,
                     local_path,
+                    thumb_path,
                 }
             }
         }
@@ -959,18 +970,28 @@ fn trigger_preview_predownloads(state: &Arc<BackendState>, msgs: &[ChatMessage])
         if queued >= limit {
             break;
         }
-        let needs_download = match &msg.media {
-            MediaKind::Photo { local_path, .. } => local_path.is_none(),
-            MediaKind::Sticker { local_path, .. } => local_path.is_none(),
-            _ => false,
+        let action = match &msg.media {
+            MediaKind::Photo { local_path, .. } if local_path.is_none() => Some(false),
+            MediaKind::Sticker { local_path, .. } if local_path.is_none() => Some(false),
+            MediaKind::Video { thumb_path, .. } if thumb_path.is_none() => Some(true),
+            MediaKind::Document {
+                mime_type,
+                thumb_path,
+                ..
+            } if mime_type.starts_with("image/") && thumb_path.is_none() => Some(true),
+            _ => None,
         };
-        if needs_download {
+        if let Some(is_thumb) = action {
             queued += 1;
             let st = Arc::clone(state);
             let cid = msg.chat_id;
             let mid = msg.id;
             tokio::spawn(async move {
-                media::download_message_media(st, cid, mid, None).await;
+                if is_thumb {
+                    media::download_message_thumb(st, cid, mid).await;
+                } else {
+                    media::download_message_media(st, cid, mid, None).await;
+                }
             });
         }
     }

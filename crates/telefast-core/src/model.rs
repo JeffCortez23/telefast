@@ -455,6 +455,8 @@ pub enum MediaKind {
         height: u32,
         size_bytes: u64,
         local_path: Option<PathBuf>,
+        #[serde(default)]
+        thumb_path: Option<PathBuf>,
     },
     Audio {
         file_name: String,
@@ -469,6 +471,8 @@ pub enum MediaKind {
         mime_type: String,
         size_bytes: u64,
         local_path: Option<PathBuf>,
+        #[serde(default)]
+        thumb_path: Option<PathBuf>,
     },
     WebPage {
         title: String,
@@ -650,6 +654,10 @@ pub enum BackendCommand {
         msg_id: i32,
         save_to: Option<PathBuf>,
     },
+    FetchMediaThumb {
+        chat_id: i64,
+        msg_id: i32,
+    },
     LoadPeerLinks {
         chat_id: i64,
     },
@@ -743,6 +751,13 @@ pub enum BackendEvent {
         width: Option<u32>,
         height: Option<u32>,
         explicit_save: bool,
+    },
+    MediaThumbReady {
+        chat_id: i64,
+        msg_id: i32,
+        path: PathBuf,
+        width: Option<u32>,
+        height: Option<u32>,
     },
     StickersLoaded {
         favorites: Vec<StickerItem>,

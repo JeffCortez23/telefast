@@ -1064,6 +1064,14 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                   final isSelected =
                                       _selectedMessageIds.contains(msg.id);
 
+                                  if (!msg.isService && !msg.media.isNone) {
+                                    repo.requestMediaPreviewIfNeeded(
+                                      widget.chatId,
+                                      msg.id,
+                                      msg.media,
+                                    );
+                                  }
+
                                   Widget rowWidget = msg.isService
                                       ? _ServicePill(
                                           text: msg.text,
@@ -1647,6 +1655,30 @@ class _IosMessageRow extends StatelessWidget {
     final mediaPath = message.media.localPath;
     final hasLocalMedia =
         mediaPath != null && mediaPath.isNotEmpty && File(mediaPath).existsSync();
+    final thumbPath = message.media.thumbPath;
+    final hasThumb =
+        thumbPath != null && thumbPath.isNotEmpty && File(thumbPath).existsSync();
+
+    String formatBytes(int? bytes) {
+      final b = bytes ?? 0;
+      if (b < 1024) return '$b B';
+      if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
+      return '${(b / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+
+    String formatDuration(int? secs) {
+      final s = secs ?? 0;
+      final m = s ~/ 60;
+      final rem = s % 60;
+      return '$m:${rem.toString().padLeft(2, '0')}';
+    }
+
+    double previewAspect() {
+      final w = (message.media.width ?? 16).toDouble();
+      final h = (message.media.height ?? 9).toDouble();
+      if (w <= 0 || h <= 0) return 16 / 9;
+      return (w / h).clamp(0.55, 1.9);
+    }
 
     Widget bubble;
 
@@ -1709,12 +1741,15 @@ class _IosMessageRow extends StatelessWidget {
         ),
       );
     } else {
-      final isCompactPhotoOnly = message.media.isPhoto &&
-          hasLocalMedia &&
+      final isVisualMediaOnly =
+          ((message.media.isPhoto && hasLocalMedia) ||
+              message.media.isVideo ||
+              (message.media.isImageDocument && (hasLocalMedia || hasThumb))) &&
           message.text.isEmpty &&
           !showSender &&
           message.replyPreview == null &&
           message.forwardedFrom == null;
+      final isCompactPhotoOnly = isVisualMediaOnly;
 
       final tailInset = showTail ? 6.0 : 0.0;
       bubble = CustomPaint(
@@ -1800,8 +1835,8 @@ class _IosMessageRow extends StatelessWidget {
                           ),
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
-                              maxHeight: 300,
-                              maxWidth: 270,
+                              maxHeight: 320,
+                              maxWidth: 272,
                             ),
                             child: Image.file(
                               File(mediaPath),
@@ -1848,11 +1883,232 @@ class _IosMessageRow extends StatelessWidget {
                     ),
                   )
                 else
-                  OutlinedButton.icon(
-                    onPressed: onDownloadMedia,
-                    icon: const Icon(CupertinoIcons.cloud_download, size: 16),
-                    label: const Text('Download photo'),
+                  GestureDetector(
+                    onTap: onDownloadMedia,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        (cornerRadius - 3).clamp(6, 16),
+                      ),
+                      child: SizedBox(
+                        width: 240,
+                        child: AspectRatio(
+                          aspectRatio: previewAspect(),
+                          child: Container(
+                            color: Colors.black.withValues(alpha: 0.28),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const CupertinoActivityIndicator(radius: 12),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Loading photo…',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: textColor.withValues(alpha: 0.75),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
+                if (message.text.isNotEmpty) const SizedBox(height: 6),
+              ] else if (message.media.isVideo) ...[
+                GestureDetector(
+                  onTap: () {
+                    if (hasLocalMedia) {
+                      final uri = Uri.file(mediaPath);
+                      launchUrl(uri, mode: LaunchMode.externalApplication);
+                    } else {
+                      onDownloadMedia();
+                    }
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      (cornerRadius - 3).clamp(6, 16),
+                    ),
+                    child: SizedBox(
+                      width: 264,
+                      child: AspectRatio(
+                        aspectRatio: previewAspect(),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (hasThumb)
+                              Image.file(File(thumbPath), fit: BoxFit.cover)
+                            else
+                              Container(
+                                color: Colors.black.withValues(alpha: 0.38),
+                              ),
+                            // Centered Telegram iOS circular Play button
+                            Center(
+                              child: Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.56),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  hasLocalMedia
+                                      ? CupertinoIcons.play_fill
+                                      : CupertinoIcons.play_arrow_solid,
+                                  color: Colors.white,
+                                  size: 24,
+                                ),
+                              ),
+                            ),
+                            // Top-left duration + file size pill
+                            Positioned(
+                              left: 8,
+                              top: 8,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.58),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  hasLocalMedia
+                                      ? '${formatDuration(message.media.durationSecs)} · Ready'
+                                      : '${formatDuration(message.media.durationSecs)} · ${formatBytes(message.media.sizeBytes)}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (isCompactPhotoOnly)
+                              Positioned(
+                                right: 6,
+                                bottom: 6,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.58),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        timeText,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      if (outgoing) ...[
+                                        const SizedBox(width: 3),
+                                        const Icon(
+                                          Icons.done_all_rounded,
+                                          size: 13,
+                                          color: Colors.white,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (message.text.isNotEmpty) const SizedBox(height: 6),
+              ] else if (message.media.isImageDocument &&
+                  (hasLocalMedia || hasThumb)) ...[
+                GestureDetector(
+                  onTap: () => onTapPhoto(hasLocalMedia ? mediaPath : thumbPath!),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      (cornerRadius - 3).clamp(6, 16),
+                    ),
+                    child: Stack(
+                      children: [
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxHeight: 300,
+                            maxWidth: 268,
+                          ),
+                          child: Image.file(
+                            File(hasLocalMedia ? mediaPath : thumbPath!),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        Positioned(
+                          left: 8,
+                          top: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.56),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${message.media.fileName ?? "Image"} · ${formatBytes(message.media.sizeBytes)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (isCompactPhotoOnly)
+                          Positioned(
+                            right: 6,
+                            bottom: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.58),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    timeText,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  if (outgoing) ...[
+                                    const SizedBox(width: 3),
+                                    const Icon(
+                                      Icons.done_all_rounded,
+                                      size: 13,
+                                      color: Colors.white,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
                 if (message.text.isNotEmpty) const SizedBox(height: 6),
               ] else if (message.media.isWebPage &&
                   message.media.url != null) ...[

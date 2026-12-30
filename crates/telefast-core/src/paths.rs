@@ -115,6 +115,12 @@ impl AppPaths {
             .join(format!("c{chat_id}_m{msg_id}.{safe_ext}"))
     }
 
+    /// Cached JPEG/PNG preview thumbnail path for a video or image document message.
+    #[must_use]
+    pub fn media_thumb_path(&self, chat_id: i64, msg_id: i32) -> PathBuf {
+        self.media_dir.join(format!("c{chat_id}_m{msg_id}_thumb.jpg"))
+    }
+
     /// Cached sticker PNG path by Telegram document ID.
     #[must_use]
     pub fn sticker_png_path(&self, doc_id: i64) -> PathBuf {

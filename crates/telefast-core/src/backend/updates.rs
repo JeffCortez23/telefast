@@ -166,27 +166,35 @@ async fn handle_new_message(state: &Arc<BackendState>, msg: grammers_client::upd
     // Only auto-download live media for the currently open chat so
     // background channel traffic never starves active chat downloads.
     let is_active = state.active_chat_id.load(Ordering::Relaxed) == chat_id;
-    let should_fetch_preview = is_active
-        && matches!(
-            cm.media,
-            MediaKind::Photo {
-                local_path: None,
+    let preview_kind = if is_active {
+        match &cm.media {
+            MediaKind::Photo { local_path: None, .. }
+            | MediaKind::Sticker { local_path: None, .. } => Some(false),
+            MediaKind::Video { thumb_path: None, .. } => Some(true),
+            MediaKind::Document {
+                mime_type,
+                thumb_path: None,
                 ..
-            } | MediaKind::Sticker {
-                local_path: None,
-                ..
-            }
-        );
+            } if mime_type.starts_with("image/") => Some(true),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let mid = cm.id;
     state.events.send(BackendEvent::NewMessage {
         chat_id,
         message: cm,
     });
 
-    if should_fetch_preview {
+    if let Some(is_thumb) = preview_kind {
         let st = Arc::clone(state);
         tokio::spawn(async move {
-            media::download_message_media(st, chat_id, mid, None).await;
+            if is_thumb {
+                media::download_message_thumb(st, chat_id, mid).await;
+            } else {
+                media::download_message_media(st, chat_id, mid, None).await;
+            }
         });
     }
 }

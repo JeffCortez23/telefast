@@ -125,6 +125,7 @@ pub struct TeleFastApp {
     pub has_more_messages: HashMap<(i64, Option<i32>), bool>,
     pub loading_older: HashSet<(i64, Option<i32>)>,
     pub downloading_media: HashSet<(i64, i32)>,
+    pub requested_previews: HashSet<(i64, i32)>,
     pub requested_avatars: HashSet<i64>,
     pub pinned_messages: HashMap<i64, ChatMessage>,
     pub peer_links: HashMap<i64, Vec<SharedLink>>,
@@ -256,6 +257,7 @@ impl TeleFastApp {
             has_more_messages: HashMap::new(),
             loading_older: HashSet::new(),
             downloading_media: HashSet::new(),
+            requested_previews: HashSet::new(),
             requested_avatars: HashSet::new(),
             pinned_messages: HashMap::new(),
             peer_links: HashMap::new(),
@@ -763,6 +765,44 @@ impl TeleFastApp {
                     }
                     self.cached_disk_bytes = self.paths.cache_size_bytes();
                 }
+                BackendEvent::MediaThumbReady {
+                    chat_id,
+                    msg_id,
+                    path,
+                    width,
+                    height,
+                } => {
+                    let uri = platform::file_uri(&path);
+                    self.image_cache.invalidate(ctx, &uri);
+                    for ((cid, _), list) in &mut self.messages {
+                        if *cid != chat_id {
+                            continue;
+                        }
+                        if let Some(msg) = list.iter_mut().find(|m| m.id == msg_id) {
+                            match &mut msg.media {
+                                MediaKind::Video {
+                                    width: mw,
+                                    height: mh,
+                                    thumb_path,
+                                    ..
+                                } => {
+                                    if (*mw == 0 || *mh == 0 || (*mw == 320 && *mh == 240))
+                                        && let (Some(rw), Some(rh)) = (width, height)
+                                    {
+                                        *mw = rw;
+                                        *mh = rh;
+                                    }
+                                    *thumb_path = Some(path.clone());
+                                }
+                                MediaKind::Document { thumb_path, .. } => {
+                                    *thumb_path = Some(path.clone());
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    self.cached_disk_bytes = self.paths.cache_size_bytes();
+                }
                 BackendEvent::StickersLoaded {
                     favorites,
                     recent,
@@ -797,6 +837,7 @@ impl TeleFastApp {
                     tracing::info!("Local media cache cleared ({freed_bytes} bytes freed)");
                     self.cached_disk_bytes = 0;
                     self.requested_avatars.clear();
+                    self.requested_previews.clear();
                     for d in &mut self.dialogs {
                         d.avatar_path = None;
                     }
@@ -805,9 +846,20 @@ impl TeleFastApp {
                             match &mut m.media {
                                 MediaKind::Photo { local_path, .. }
                                 | MediaKind::Sticker { local_path, .. }
-                                | MediaKind::Video { local_path, .. }
-                                | MediaKind::Audio { local_path, .. }
-                                | MediaKind::Document { local_path, .. } => *local_path = None,
+                                | MediaKind::Audio { local_path, .. } => *local_path = None,
+                                MediaKind::Video {
+                                    local_path,
+                                    thumb_path,
+                                    ..
+                                }
+                                | MediaKind::Document {
+                                    local_path,
+                                    thumb_path,
+                                    ..
+                                } => {
+                                    *local_path = None;
+                                    *thumb_path = None;
+                                }
                                 _ => {}
                             }
                         }

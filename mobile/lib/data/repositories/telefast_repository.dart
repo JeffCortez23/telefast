@@ -56,6 +56,7 @@ class TeleFastRepository extends ChangeNotifier {
   final Map<int, List<SharedLink>> _linksByChat = {};
   final Map<int, String> _draftsByChat = {};
   final Set<int> _requestedAvatars = {};
+  final Set<String> _requestedPreviews = {};
 
   final List<StickerItem> _favoriteStickers = [];
   final List<StickerItem> _recentStickers = [];
@@ -234,6 +235,8 @@ class TeleFastRepository extends ChangeNotifier {
     _pinnedByChat.clear();
     _linksByChat.clear();
     _draftsByChat.clear();
+    _requestedAvatars.clear();
+    _requestedPreviews.clear();
     _contacts.clear();
     _calls.clear();
     _sessions.clear();
@@ -485,6 +488,34 @@ class TeleFastRepository extends ChangeNotifier {
     }
   }
 
+  /// Auto-fetch missing photo, sticker, video thumbnail, or image-document preview
+  /// when a message scrolls into view (even deep in old history).
+  void requestMediaPreviewIfNeeded(int chatId, int msgId, MessageMedia media) {
+    final key = '${chatId}_$msgId';
+    if (media.isPhoto || media.isSticker) {
+      final hasLocal = media.localPath != null &&
+          media.localPath!.isNotEmpty &&
+          File(media.localPath!).existsSync();
+      if (!hasLocal && _settings.autoDownloadMedia && _requestedPreviews.add(key)) {
+        _safeSend('DownloadMedia', {
+          'chat_id': chatId,
+          'msg_id': msgId,
+          'save_to': null,
+        });
+      }
+    } else if (media.isVideo || media.isImageDocument) {
+      final hasThumb = media.thumbPath != null &&
+          media.thumbPath!.isNotEmpty &&
+          File(media.thumbPath!).existsSync();
+      if (!hasThumb && _requestedPreviews.add(key)) {
+        _safeSend('FetchMediaThumb', {
+          'chat_id': chatId,
+          'msg_id': msgId,
+        });
+      }
+    }
+  }
+
   void clearMediaCache() => _safeSend('ClearMediaCache');
 
   void _safeSend(String type, [Map<String, dynamic>? data]) {
@@ -601,13 +632,21 @@ class TeleFastRepository extends ChangeNotifier {
         } else {
           final mediaById = {
             for (final m in existing)
-              if (m.media.localPath != null) m.id: m.media,
+              if (m.media.localPath != null || m.media.thumbPath != null)
+                m.id: m.media,
           };
           for (final m in incoming) {
             final prevMedia = mediaById[m.id];
-            byId[m.id] = (m.media.localPath == null && prevMedia != null)
-                ? m.copyWith(media: prevMedia)
-                : m;
+            if (prevMedia != null) {
+              byId[m.id] = m.copyWith(
+                media: m.media.copyWith(
+                  localPath: m.media.localPath ?? prevMedia.localPath,
+                  thumbPath: m.media.thumbPath ?? prevMedia.thumbPath,
+                ),
+              );
+            } else {
+              byId[m.id] = m;
+            }
           }
         }
         final merged = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));
@@ -725,6 +764,31 @@ class TeleFastRepository extends ChangeNotifier {
         }
         if (changed) notifyListeners();
 
+      case 'MediaThumbReady':
+        final map = data as Map<String, dynamic>;
+        final chatId = (map['chat_id'] as num).toInt();
+        final msgId = (map['msg_id'] as num).toInt();
+        final path = (map['path'] as String?) ?? '';
+        final width = (map['width'] as num?)?.toInt();
+        final height = (map['height'] as num?)?.toInt();
+        var changed = false;
+        for (final entry in _messagesByThread.entries) {
+          if (!entry.key.startsWith('${chatId}_')) continue;
+          final idx = entry.value.indexWhere((m) => m.id == msgId);
+          if (idx >= 0) {
+            final cur = entry.value[idx].media;
+            entry.value[idx] = entry.value[idx].copyWith(
+              media: cur.copyWith(
+                thumbPath: path,
+                width: (cur.width == null || cur.width == 320) ? width : null,
+                height: (cur.height == null || cur.height == 240) ? height : null,
+              ),
+            );
+            changed = true;
+          }
+        }
+        if (changed) notifyListeners();
+
       case 'StickersLoaded':
         final map = data as Map<String, dynamic>;
         _favoriteStickers
@@ -833,6 +897,8 @@ class TeleFastRepository extends ChangeNotifier {
         _chatCreatedController.add(CreatedChatNotice(chatId: chatId, title: title));
 
       case 'CacheCleared':
+        _requestedAvatars.clear();
+        _requestedPreviews.clear();
         final map = data as Map<String, dynamic>;
         final freedBytes = (map['freed_bytes'] as num?)?.toInt() ?? 0;
         final mb = (freedBytes / (1024 * 1024)).toStringAsFixed(1);

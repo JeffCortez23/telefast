@@ -402,6 +402,7 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
     let mut action_delete: Option<(i64, i32)> = None;
     let mut action_cmd: Option<BackendCommand> = None;
     let mut action_download_media: Option<(i64, i32)> = None;
+    let mut preview_requests: Vec<(i64, i32, bool)> = Vec::new();
     let mut action_lightbox: Option<LightboxImage> = None;
     let mut action_save_media: Option<(i64, i32, String)> = None;
     let mut action_load_more: Option<i32> = None;
@@ -596,7 +597,14 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                             let check_w = if msg.outgoing { 16.0 } else { 0.0 };
                             let min_footer_w = meta_galley.size().x + check_w + 4.0;
 
-                            let is_photo_bubble = matches!(msg.media, MediaKind::Photo { .. });
+                            let is_photo_bubble = matches!(
+                                msg.media,
+                                MediaKind::Photo { .. } | MediaKind::Video { .. }
+                            ) || matches!(
+                                &msg.media,
+                                MediaKind::Document { mime_type, .. }
+                                    if mime_type.starts_with("image/")
+                            );
                             let pad_x: i8 = if is_photo_bubble { 5 } else { 11 };
                             let pad_y: i8 = if is_photo_bubble { 5 } else { 7 };
                             let inner_cap_w = (max_bubble_w - f32::from(pad_x) * 2.0).max(160.0);
@@ -659,13 +667,18 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                 needed_w = needed_w.max(rg.size().x + 28.0);
                             }
                             match &msg.media {
-                                MediaKind::Photo { width, height, .. } => {
+                                MediaKind::Photo { width, height, .. }
+                                | MediaKind::Video { width, height, .. } => {
                                     let ps = compute_photo_display_size(*width, *height, inner_cap_w);
                                     needed_w = needed_w.max(ps.x);
                                 }
-                                MediaKind::Video { .. }
-                                | MediaKind::Audio { .. }
-                                | MediaKind::Document { .. } => {
+                                MediaKind::Document { mime_type, .. }
+                                    if mime_type.starts_with("image/") =>
+                                {
+                                    let ps = compute_photo_display_size(320, 240, inner_cap_w);
+                                    needed_w = needed_w.max(ps.x);
+                                }
+                                MediaKind::Audio { .. } | MediaKind::Document { .. } => {
                                     needed_w = needed_w.max(240.0_f32.min(inner_cap_w));
                                 }
                                 MediaKind::WebPage { .. } if show_link_previews => {
@@ -771,11 +784,13 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                             msg,
                                             bubble_inner_w,
                                             is_dl,
+                                            app.settings.auto_download_media,
                                             show_link_previews,
                                             &app.paths,
                                             &mut app.image_cache,
                                             &palette,
                                             &mut action_download_media,
+                                            &mut preview_requests,
                                             &mut action_lightbox,
                                             &mut action_save_media,
                                         );
@@ -1071,6 +1086,23 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
             save_to: None,
         });
     }
+    for (cid, mid, is_thumb) in preview_requests {
+        if app.requested_previews.insert((cid, mid)) {
+            if is_thumb {
+                app.send_cmd(BackendCommand::FetchMediaThumb {
+                    chat_id: cid,
+                    msg_id: mid,
+                });
+            } else {
+                app.downloading_media.insert((cid, mid));
+                app.send_cmd(BackendCommand::DownloadMedia {
+                    chat_id: cid,
+                    msg_id: mid,
+                    save_to: None,
+                });
+            }
+        }
+    }
     if let Some(lb) = action_lightbox {
         app.lightbox = Some(lb);
     }
@@ -1299,11 +1331,13 @@ fn render_bubble_media(
     msg: &ChatMessage,
     max_w: f32,
     is_downloading: bool,
+    auto_download_media: bool,
     show_link_previews: bool,
     paths: &crate::paths::AppPaths,
     image_cache: &mut crate::image_cache::ImageCache,
     palette: &crate::theme::TeleFastPalette,
     action_download_media: &mut Option<(i64, i32)>,
+    preview_requests: &mut Vec<(i64, i32, bool)>,
     action_lightbox: &mut Option<LightboxImage>,
     action_save_media: &mut Option<(i64, i32, String)>,
 ) -> Option<egui::Response> {
@@ -1340,6 +1374,9 @@ fn render_bubble_media(
                     });
                 }
             } else {
+                if auto_download_media && ui.is_rect_visible(rect) {
+                    preview_requests.push((msg.chat_id, msg.id, false));
+                }
                 ui.painter().rect_filled(
                     rect,
                     CornerRadius::same(10),
@@ -1355,8 +1392,8 @@ fn render_bubble_media(
                 ui.painter().text(
                     rect.center() + Vec2::new(0.0, 14.0),
                     egui::Align2::CENTER_CENTER,
-                    if is_downloading {
-                        "Downloading photo…"
+                    if is_downloading || auto_download_media {
+                        "Loading photo…"
                     } else {
                         "Click to download photo"
                     },
@@ -1370,23 +1407,113 @@ fn render_bubble_media(
             Some(resp)
         }
         MediaKind::Video {
-            file_name,
             duration_secs,
+            width,
+            height,
             size_bytes,
             local_path,
+            thumb_path,
             ..
         } => {
-            render_file_card(
-                ui,
-                msg,
-                file_name,
-                &format!("Video • {}s • {}", duration_secs, format_bytes(*size_bytes)),
-                local_path.as_ref(),
-                palette,
-                action_download_media,
-                action_save_media,
+            let thumb_fallback = paths.media_thumb_path(msg.chat_id, msg.id);
+            let resolved_thumb = thumb_path
+                .as_ref()
+                .filter(|p| p.exists())
+                .or_else(|| thumb_fallback.exists().then_some(&thumb_fallback));
+            let resolved_video = local_path.as_ref().filter(|p| p.exists());
+
+            let size = compute_photo_display_size(*width, *height, max_w);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+
+            if let Some(tpath) = resolved_thumb {
+                let uri = platform::file_uri(tpath);
+                image_cache.touch(&uri);
+                egui::Image::new(uri)
+                    .fit_to_exact_size(size)
+                    .corner_radius(CornerRadius::same(10))
+                    .paint_at(ui, rect);
+            } else {
+                if ui.is_rect_visible(rect) {
+                    preview_requests.push((msg.chat_id, msg.id, true));
+                }
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(10), palette.surface_hover);
+            }
+
+            // Center circular play / download overlay badge
+            let center = rect.center();
+            let circle_r = 22.0_f32;
+            ui.painter().circle_filled(
+                center,
+                circle_r,
+                Color32::from_black_alpha(150),
             );
-            None
+            if is_downloading {
+                ui.painter().text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    "…",
+                    font_semibold(16.0),
+                    Color32::WHITE,
+                );
+            } else if resolved_video.is_some() {
+                // Crisp white Play triangle
+                let tri = vec![
+                    center + Vec2::new(-5.5, -8.5),
+                    center + Vec2::new(9.5, 0.0),
+                    center + Vec2::new(-5.5, 8.5),
+                ];
+                ui.painter()
+                    .add(egui::Shape::convex_polygon(tri, Color32::WHITE, Stroke::NONE));
+            } else {
+                // Crisp white Play triangle with subtle download indicator
+                let tri = vec![
+                    center + Vec2::new(-5.5, -8.5),
+                    center + Vec2::new(9.5, 0.0),
+                    center + Vec2::new(-5.5, 8.5),
+                ];
+                ui.painter()
+                    .add(egui::Shape::convex_polygon(tri, Color32::WHITE, Stroke::NONE));
+            }
+
+            // Top-left frosted duration & file size pill (`0:14 • 4.2 MB`)
+            let mins = duration_secs / 60;
+            let secs = duration_secs % 60;
+            let badge_label = if is_downloading {
+                format!("{mins}:{secs:02} • Downloading…")
+            } else if resolved_video.is_some() {
+                format!("{mins}:{secs:02} • Ready")
+            } else {
+                format!("{mins}:{secs:02} • {}", format_bytes(*size_bytes))
+            };
+            let galley = ui.painter().layout_no_wrap(
+                badge_label,
+                font_medium(11.0),
+                Color32::WHITE,
+            );
+            let pill_rect = Rect::from_min_size(
+                rect.min + Vec2::new(8.0, 8.0),
+                galley.size() + Vec2::new(12.0, 5.0),
+            );
+            ui.painter().rect_filled(
+                pill_rect,
+                CornerRadius::same(8),
+                Color32::from_black_alpha(145),
+            );
+            ui.painter().galley(
+                pill_rect.min + Vec2::new(6.0, 2.5),
+                galley,
+                Color32::WHITE,
+            );
+
+            if resp.clicked() {
+                if let Some(video_path) = resolved_video {
+                    platform::open_detached(video_path);
+                } else {
+                    *action_download_media = Some((msg.chat_id, msg.id));
+                }
+            }
+            Some(resp)
         }
         MediaKind::Audio {
             file_name,
@@ -1415,10 +1542,80 @@ fn render_bubble_media(
         }
         MediaKind::Document {
             file_name,
+            mime_type,
             size_bytes,
             local_path,
-            ..
+            thumb_path,
         } => {
+            if mime_type.starts_with("image/") {
+                let thumb_fallback = paths.media_thumb_path(msg.chat_id, msg.id);
+                let resolved_img = local_path
+                    .as_ref()
+                    .filter(|p| p.exists())
+                    .or_else(|| thumb_path.as_ref().filter(|p| p.exists()))
+                    .or_else(|| thumb_fallback.exists().then_some(&thumb_fallback));
+                let (w, h) = resolved_img
+                    .and_then(|p| image::image_dimensions(p).ok())
+                    .unwrap_or((320, 240));
+                let size = compute_photo_display_size(w, h, max_w);
+                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                if let Some(img_path) = resolved_img {
+                    let uri = platform::file_uri(img_path);
+                    image_cache.touch(&uri);
+                    egui::Image::new(uri)
+                        .fit_to_exact_size(size)
+                        .corner_radius(CornerRadius::same(10))
+                        .paint_at(ui, rect);
+                    if resp.clicked() {
+                        *action_lightbox = Some(LightboxImage {
+                            chat_id: msg.chat_id,
+                            msg_id: msg.id,
+                            path: img_path.clone(),
+                            caption: msg.text.clone(),
+                        });
+                    }
+                } else {
+                    if ui.is_rect_visible(rect) {
+                        preview_requests.push((msg.chat_id, msg.id, true));
+                    }
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::same(10),
+                        palette.surface_hover,
+                    );
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Loading image preview…",
+                        font_medium(12.0),
+                        palette.secondary,
+                    );
+                    if resp.clicked() {
+                        *action_download_media = Some((msg.chat_id, msg.id));
+                    }
+                }
+                // Subtle filename pill at top-left
+                let galley = ui.painter().layout_no_wrap(
+                    format!("{} • {}", truncate_chars(file_name, 26), format_bytes(*size_bytes)),
+                    font_medium(10.5),
+                    Color32::WHITE,
+                );
+                let pill_rect = Rect::from_min_size(
+                    rect.min + Vec2::new(8.0, 8.0),
+                    galley.size() + Vec2::new(10.0, 4.0),
+                );
+                ui.painter().rect_filled(
+                    pill_rect,
+                    CornerRadius::same(7),
+                    Color32::from_black_alpha(140),
+                );
+                ui.painter().galley(
+                    pill_rect.min + Vec2::new(5.0, 2.0),
+                    galley,
+                    Color32::WHITE,
+                );
+                return Some(resp);
+            }
             render_file_card(
                 ui,
                 msg,

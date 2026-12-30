@@ -245,10 +245,24 @@ pub async fn download_message_media(
                 return;
             }
             let tmp = target.with_extension("part");
-            if let Err(err) = state.client.download_media(&photo, &tmp).await {
+            let downloaded_ok = if state.client.download_media(&photo, &tmp).await.is_ok()
+                && std::fs::metadata(&tmp).is_ok_and(|m| m.len() > 0)
+            {
+                true
+            } else {
                 let _ = std::fs::remove_file(&tmp);
+                // Fallback: explicit InputPhotoFileLocation with 64 KiB chunks & exact dc_id
+                if let Some(bytes) = download_best_photo_bytes(&state.client, &photo).await {
+                    tokio::fs::write(&tmp, &bytes).await.is_ok()
+                } else {
+                    false
+                }
+            };
+            if !downloaded_ok {
+                let _ = std::fs::remove_file(&tmp);
+                tracing::warn!("Photo download failed for chat {chat_id} msg {msg_id}");
                 if explicit_save {
-                    state.toast(format!("Download failed: {err}"), true);
+                    state.toast("Photo download failed", true);
                 }
                 return;
             }
@@ -441,6 +455,198 @@ async fn download_raw_document(client: &Client, doc: &tl::types::Document, dest:
         && std::fs::metadata(dest).is_ok_and(|m| m.len() > 0)
 }
 
+/// Download a compact preview thumbnail for a video or image document message
+/// (or delegate to `download_message_media` for photos/stickers).
+///
+/// Uses Telegram's embedded/small document thumbnails (`doc.thumbs` / `video_cover`)
+/// with 64 KiB chunks and explicit `dc_id` so previews appear almost instantly
+/// without downloading multi-megabyte video files.
+pub async fn download_message_thumb(state: Arc<BackendState>, chat_id: i64, msg_id: i32) {
+    let dest = state.paths.media_thumb_path(chat_id, msg_id);
+    if dest.exists() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+        let dims = image::image_dimensions(&dest).ok();
+        state.events.send(BackendEvent::MediaThumbReady {
+            chat_id,
+            msg_id,
+            path: dest,
+            width: dims.map(|d| d.0),
+            height: dims.map(|d| d.1),
+        });
+        return;
+    }
+
+    let media_obj = state.media_index.read().await.get(&(chat_id, msg_id)).cloned();
+    let media_obj = match media_obj {
+        Some(m) => m,
+        None => {
+            let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+                return;
+            };
+            let Ok(mut fetched) = state.client.get_messages_by_id(peer_ref, &[msg_id]).await else {
+                return;
+            };
+            let Some(Some(msg)) = fetched.pop() else {
+                return;
+            };
+            let Some(m) = msg.media() else {
+                return;
+            };
+            state
+                .media_index
+                .write()
+                .await
+                .insert((chat_id, msg_id), m.clone());
+            m
+        }
+    };
+
+    match media_obj {
+        Media::Photo(_) | Media::Sticker(_) => {
+            download_message_media(state, chat_id, msg_id, None).await;
+        }
+        Media::Document(doc) => {
+            let Ok(_permit) = state.media_sem.acquire().await else {
+                return;
+            };
+
+            let mut thumb_bytes: Option<Vec<u8>> = None;
+
+            // 1. Prefer explicit Telegram video cover photo if present.
+            if let Some(tl::enums::Photo::Photo(cover)) = &doc.raw.video_cover {
+                thumb_bytes = download_raw_photo_bytes(&state.client, cover).await;
+            }
+
+            // 2. Otherwise download best raster/cached/stripped thumbnail from Document::thumbs.
+            if thumb_bytes.is_none()
+                && let Some(tl::enums::Document::Document(raw_doc)) = doc.raw.document.as_ref()
+            {
+                thumb_bytes = download_best_sticker_thumb(&state.client, raw_doc).await;
+
+                // 3. Fallback for small image documents (< 2.5 MiB) without a `thumbs` array.
+                if thumb_bytes.is_none()
+                    && raw_doc.mime_type.starts_with("image/")
+                    && raw_doc.size > 0
+                    && raw_doc.size <= 2_500_000
+                {
+                    let dl = RawDocDownload {
+                        location: tl::types::InputDocumentFileLocation {
+                            id: raw_doc.id,
+                            access_hash: raw_doc.access_hash,
+                            file_reference: raw_doc.file_reference.clone(),
+                            thumb_size: String::new(),
+                        }
+                        .into(),
+                        size: Some(raw_doc.size as usize),
+                        dc_id: Some(raw_doc.dc_id),
+                    };
+                    let mut iter = state.client.iter_download(&dl).chunk_size(64 * 1024);
+                    let mut buf = Vec::new();
+                    while let Ok(Some(chunk)) = iter.next().await {
+                        buf.extend_from_slice(&chunk);
+                    }
+                    if !buf.is_empty() {
+                        thumb_bytes = Some(buf);
+                    }
+                }
+            }
+
+            let Some(bytes) = thumb_bytes else {
+                return;
+            };
+
+            if save_preview_bytes_as_jpeg(&bytes, &dest) {
+                let dims = image::image_dimensions(&dest).ok();
+                state.events.send(BackendEvent::MediaThumbReady {
+                    chat_id,
+                    msg_id,
+                    path: dest,
+                    width: dims.map(|d| d.0),
+                    height: dims.map(|d| d.1),
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn download_best_photo_bytes(
+    client: &Client,
+    photo: &grammers_client::media::Photo,
+) -> Option<Vec<u8>> {
+    let tl::enums::Photo::Photo(raw) = photo.raw.photo.as_ref()? else {
+        return None;
+    };
+    download_raw_photo_bytes(client, raw).await
+}
+
+async fn download_raw_photo_bytes(
+    client: &Client,
+    raw: &tl::types::Photo,
+) -> Option<Vec<u8>> {
+    let best_raster = raw
+        .sizes
+        .iter()
+        .filter_map(|sz| match sz {
+            tl::enums::PhotoSize::Size(s) => Some((s.w * s.h, s.r#type.clone())),
+            tl::enums::PhotoSize::Progressive(s) => Some((s.w * s.h, s.r#type.clone())),
+            _ => None,
+        })
+        .max_by_key(|(area, _)| *area);
+
+    if let Some((_, thumb_type)) = best_raster {
+        let dl = RawDocDownload {
+            location: tl::types::InputPhotoFileLocation {
+                id: raw.id,
+                access_hash: raw.access_hash,
+                file_reference: raw.file_reference.clone(),
+                thumb_size: thumb_type,
+            }
+            .into(),
+            size: None,
+            dc_id: Some(raw.dc_id),
+        };
+        let mut iter = client.iter_download(&dl).chunk_size(64 * 1024);
+        let mut buf = Vec::new();
+        while let Ok(Some(chunk)) = iter.next().await {
+            buf.extend_from_slice(&chunk);
+        }
+        if !buf.is_empty() {
+            return Some(buf);
+        }
+    }
+
+    for sz in &raw.sizes {
+        if let tl::enums::PhotoSize::PhotoCachedSize(c) = sz
+            && !c.bytes.is_empty()
+        {
+            return Some(c.bytes.clone());
+        }
+    }
+    None
+}
+
+fn save_preview_bytes_as_jpeg(bytes: &[u8], dest: &Path) -> bool {
+    let tmp = dest.with_extension("jpg.part");
+    // Decode & re-encode cleanly to JPEG (handles JPEG, WebP, PNG thumbnails uniformly).
+    if let Ok(img) = image::load_from_memory(bytes) {
+        let rgb = img.to_rgb8();
+        if rgb.save_with_format(&tmp, image::ImageFormat::Jpeg).is_ok() {
+            if std::fs::rename(&tmp, dest).is_ok() {
+                return true;
+            }
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    // Fallback: write raw bytes directly if already valid JPEG/PNG.
+    if std::fs::write(&tmp, bytes).is_ok() {
+        if std::fs::rename(&tmp, dest).is_ok() {
+            return true;
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+    false
+}
+
 /// Prioritize full raster thumbnails (`Size`, `Cached`, `Progressive`) strictly
 /// ahead of low-resolution `Stripped` thumbnails.
 async fn download_best_sticker_thumb(
@@ -471,7 +677,7 @@ async fn download_best_sticker_thumb(
             size: None,
             dc_id: Some(doc.dc_id),
         };
-        let mut iter = client.iter_download(&dl);
+        let mut iter = client.iter_download(&dl).chunk_size(64 * 1024);
         let mut buf = Vec::new();
         while let Ok(Some(chunk)) = iter.next().await {
             buf.extend_from_slice(&chunk);

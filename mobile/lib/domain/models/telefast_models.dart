@@ -628,7 +628,9 @@ class MessageMedia {
   const MessageMedia({
     required this.kind,
     this.localPath,
+    this.thumbPath,
     this.fileName,
+    this.mimeType,
     this.emoji,
     this.width,
     this.height,
@@ -640,7 +642,9 @@ class MessageMedia {
 
   final String kind;
   final String? localPath;
+  final String? thumbPath;
   final String? fileName;
+  final String? mimeType;
   final String? emoji;
   final int? width;
   final int? height;
@@ -651,14 +655,24 @@ class MessageMedia {
 
   bool get isNone => kind == 'None';
   bool get isPhoto => kind == 'Photo';
+  bool get isVideo => kind == 'Video';
   bool get isSticker => kind == 'Sticker';
   bool get isWebPage => kind == 'WebPage';
+  bool get isImageDocument =>
+      kind == 'Document' && (mimeType?.startsWith('image/') ?? false);
 
-  MessageMedia copyWith({String? localPath, int? width, int? height}) {
+  MessageMedia copyWith({
+    String? localPath,
+    String? thumbPath,
+    int? width,
+    int? height,
+  }) {
     return MessageMedia(
       kind: kind,
       localPath: localPath ?? this.localPath,
+      thumbPath: thumbPath ?? this.thumbPath,
       fileName: fileName,
+      mimeType: mimeType,
       emoji: emoji,
       width: width ?? this.width,
       height: height ?? this.height,
@@ -682,7 +696,9 @@ class MessageMedia {
       return MessageMedia(
         kind: kind,
         localPath: data['local_path'] as String?,
+        thumbPath: data['thumb_path'] as String?,
         fileName: data['file_name'] as String?,
+        mimeType: data['mime_type'] as String?,
         emoji: data['emoji'] as String?,
         width: (data['width'] as num?)?.toInt(),
         height: (data['height'] as num?)?.toInt(),

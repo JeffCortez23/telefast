@@ -363,6 +363,11 @@ async fn run_backend(
                     media::download_message_media(st, chat_id, msg_id, save_to).await;
                 });
             }
+            BackendCommand::FetchMediaThumb { chat_id, msg_id } => {
+                tokio::spawn(async move {
+                    media::download_message_thumb(st, chat_id, msg_id).await;
+                });
+            }
             BackendCommand::LoadPeerLinks { chat_id } => {
                 tokio::spawn(async move {
                     messages::load_peer_links(st, chat_id).await;
