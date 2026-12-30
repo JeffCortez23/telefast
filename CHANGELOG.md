@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to **TeleFast** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - 2026-12-29
+
+### Added
+- **Cross-platform foundation:** Rust Edition 2024 native client supporting Linux (X11/Wayland/Hyprland), macOS (Apple Silicon & Intel), and Windows (10/11) via `directories`, `rfd`, `open::that_detached`, cross-platform `file_uri()`, and `CREATE_NO_WINDOW` / `windows_subsystem`.
+- **MTProto authentication:** QR login (`auth.exportLoginToken`) with DC migration (`303` `MigrateTo` + `ImportLoginToken`) and 2FA password handling, plus phone number + code + 2FA login.
+- **Instant WarmBoot & performance:** SQLite WAL (`libsql`) local archive with schema migration v2, reactive `EventSender` (`Arc<OnceLock<egui::Context>>`) for 0% idle CPU, virtualized `show_rows` chat list, and LRU GPU texture cache (128 URI cap).
+- **Dialogs, folders, and forums:** Progressive uncapped sync of all dialogs, real Telegram folders (`GetDialogFilters`) with color emojis and unread badges, Archive view, Forum Topics/Threads (`GetForumTopics` / `GetReplies`), and on-demand viewport-driven avatar downloading (`64 KiB` chunks + explicit `dc_id`).
+- **Complete messaging:** Replies, double-click to reply, edit, delete (with optional confirmation), native forwarding modal, pin/unpin banner, quick reactions, typing indicator (`messages.setTyping`), infinite scroll-up pagination, floating scroll-to-bottom button with unread badge, and lightbox viewer preserving exact aspect ratios.
+- **Service message pills:** Full `MessageAction` formatting (group join/leave/add/remove, Telegram sign-up, photo/title edits, pins, calls, topics, auto-delete) rendered as centered pills.
+- **Telegram Desktop navigation drawer:** Full-height slide-over drawer with profile banner, expandable account card, My Profile, New Group (`messages.createChat`), New Channel (`channels.createChannel`), Contacts (`contacts.getContacts`), Recent Calls (`InputMessagesFilterPhoneCalls`), Saved Messages, Archived Chats, Settings, Night Mode inline switch, and version footer.
+- **Live hot-swappable emoji sets:** Switch without restarting between System Default, Mac (Apple), Android (Noto), Twemoji, JoyPixels, and Facebook with 2×2 previews, jumbo emojis, ASCII auto-replace on Space, `:keyword` autocomplete (`Tab`), and quick reaction picker.
+- **8-tab Settings suite:** Chat Settings (theme modes, Omarchy live sync, ZapFast presets, accent colors, fonts, 12h/24h clock, message corners, zoom, layout), Stickers & Emoji, Messaging, Privacy & Devices (`account.getAuthorizations` + terminate session), Chat Folders, Data & Storage breakdown, Shortcuts, and Account diagnostics.
+- **CI & Automated Releases:** GitHub Actions workflows for Clippy/Tests (`ci.yml`) and cross-platform Release packaging (`release.yml`) for `linux-x86_64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`, and `SHA256SUMS.txt`.
+
+### Fixed
+- Migrated legacy SQLite archives lacking `date`/`topic_id` columns cleanly via `PRAGMA user_version = 2`.
+- Fixed avatar downloads failing with `LIMIT_INVALID` by using `chunk_size(64 * 1024)` and explicit `dc_id`.
+- Fixed missing avatars in filtered folders (such as personal chats ranked beyond top 120) via on-demand `FetchAvatar`.
+- Fixed live updates stalling behind stale channel difference queues by switching to `catch_up: false`, increasing `updates_channel_capacity` to `1024`, and adding a self-healing reconnect loop.
+- Fixed photo click handling, `Esc` cascade to exit active chats, theme quick-toggle application, and infinite scroll-up pagination.
+- Fixed GitHub Actions macOS release runner by replacing deprecated `macos-14` with `macos-latest`.
