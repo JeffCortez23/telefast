@@ -270,6 +270,11 @@ async fn run_backend(
                         .await;
                 });
             }
+            BackendCommand::LoadPinnedMessages { chat_id } => {
+                tokio::spawn(async move {
+                    messages::load_all_pinned_messages(st, chat_id).await;
+                });
+            }
             BackendCommand::GlobalSearch { query, filter } => {
                 tokio::spawn(async move {
                     dialogs::global_search(st, query, filter).await;

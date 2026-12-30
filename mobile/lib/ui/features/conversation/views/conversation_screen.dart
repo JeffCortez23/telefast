@@ -19,9 +19,12 @@ import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../calls/views/call_screen.dart';
+import '../../camera/views/in_app_camera_screen.dart';
 import 'chat_info_screen.dart';
 import 'emoji_sticker_picker.dart';
 import 'media_players.dart';
+import 'media_viewer_screen.dart';
+import 'pinned_messages_screen.dart';
 
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({
@@ -73,6 +76,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   Timer? _highlightTimer;
   StreamSubscription<JumpToMessageNotice>? _jumpSub;
   int _lastKnownMsgCount = 0;
+  int _pinnedCycleIndex = 0;
 
   @override
   void initState() {
@@ -393,60 +397,46 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
-  Future<void> _captureCameraPhoto() async {
-    try {
-      final shot = await _imagePicker.pickImage(
-        source: ImageSource.camera,
-        imageQuality: 90,
+  Future<void> _openInAppCamera(InAppCameraMode mode) async {
+    final result = await InAppCameraScreen.open(
+      context,
+      initialMode: mode,
+      onPickFromGallery: _pickGalleryMedia,
+    );
+    if (result == null || !mounted) return;
+
+    final caption = result.caption.isNotEmpty
+        ? result.caption
+        : _composerController.text.trim();
+    if (result.isVideo) {
+      widget.repository.sendVideoNote(
+        widget.chatId,
+        result.path,
+        durationSecs: result.durationSecs < 1 ? 1 : result.durationSecs,
+        roundMessage: result.roundMessage,
+        caption: result.roundMessage ? '' : caption,
+        replyTo: _replyingTo?.id,
+        topicId: widget.topicId,
       );
-      if (shot == null || !mounted) return;
-      final caption = _composerController.text.trim();
+    } else {
       widget.repository.sendAttachment(
         widget.chatId,
-        shot.path,
+        result.path,
         caption: caption,
         replyTo: _replyingTo?.id,
         topicId: widget.topicId,
       );
-      _composerController.clear();
-      if (_replyingTo != null) setState(() => _replyingTo = null);
-    } catch (err) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Camera unavailable: $err')),
-        );
-      }
     }
+    if (!result.roundMessage) _composerController.clear();
+    if (_replyingTo != null) setState(() => _replyingTo = null);
   }
 
-  Future<void> _captureCameraVideo({required bool roundMessage}) async {
-    try {
-      final clip = await _imagePicker.pickVideo(
-        source: ImageSource.camera,
-        preferredCameraDevice:
-            roundMessage ? CameraDevice.front : CameraDevice.rear,
-        maxDuration: Duration(seconds: roundMessage ? 60 : 300),
+  Future<void> _captureCameraPhoto() => _openInAppCamera(InAppCameraMode.photo);
+
+  Future<void> _captureCameraVideo({required bool roundMessage}) =>
+      _openInAppCamera(
+        roundMessage ? InAppCameraMode.videoNote : InAppCameraMode.video,
       );
-      if (clip == null || !mounted) return;
-      final caption = _composerController.text.trim();
-      widget.repository.sendVideoNote(
-        widget.chatId,
-        clip.path,
-        roundMessage: roundMessage,
-        caption: roundMessage ? '' : caption,
-        replyTo: _replyingTo?.id,
-        topicId: widget.topicId,
-      );
-      if (!roundMessage) _composerController.clear();
-      if (_replyingTo != null) setState(() => _replyingTo = null);
-    } catch (err) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Video capture failed: $err')),
-        );
-      }
-    }
-  }
 
   Future<void> _pickGalleryMedia() async {
     try {
@@ -1199,47 +1189,26 @@ class _ConversationScreenState extends State<ConversationScreen> {
     );
   }
 
-  void _openLightbox(String filePath, String caption) {
+  void _openMediaViewer(ChatMessage msg) {
+    InAppMediaViewer.open(
+      context,
+      repository: widget.repository,
+      chatId: widget.chatId,
+      topicId: widget.topicId,
+      initialMessageId: msg.id,
+      fallbackItems: [msg],
+      onJumpToMessage: _jumpToMessage,
+    );
+  }
+
+  void _openPinnedList(String chatTitle) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black54,
-            foregroundColor: Colors.white,
-            title: const Text('Photo', style: TextStyle(fontSize: 16)),
-          ),
-          body: Stack(
-            children: [
-              Center(
-                child: InteractiveViewer(
-                  minScale: 0.8,
-                  maxScale: 4.5,
-                  child: Image.file(File(filePath), fit: BoxFit.contain),
-                ),
-              ),
-              if (caption.isNotEmpty)
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 28,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      caption,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        builder: (_) => PinnedMessagesScreen(
+          repository: widget.repository,
+          chatId: widget.chatId,
+          chatTitle: chatTitle,
+          onJumpToMessage: _jumpToMessage,
         ),
       ),
     );
@@ -1285,7 +1254,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 .toList()
             : allMessages;
 
-        final pinned = repo.pinnedMessageFor(widget.chatId);
+        final pinnedList = repo.pinnedMessagesFor(widget.chatId);
+        final pinned = pinnedList.isNotEmpty
+            ? pinnedList[_pinnedCycleIndex % pinnedList.length]
+            : null;
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
         final totalUnread = repo.totalUnreadBadgeCount;
@@ -1484,8 +1456,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                                     _showIosContextMenu(msg),
                                                 onDoubleTap: () =>
                                                     _handleDoubleTap(msg),
-                                                onTapPhoto: (p) =>
-                                                    _openLightbox(p, msg.text),
+                                                onOpenMedia: () =>
+                                                    _openMediaViewer(msg),
                                                 onDownloadMedia: () => repo
                                                     .downloadMedia(
                                                       widget.chatId,
@@ -1888,6 +1860,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                               setState(
                                                 () => _inChatSearching = true,
                                               );
+                                            case 'pinned_list':
+                                              _openPinnedList(headerTitle);
                                             case 'video_call':
                                               CallScreen.launch(
                                                 context,
@@ -1936,6 +1910,19 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                               ],
                                             ),
                                           ),
+                                          const PopupMenuItem(
+                                            value: 'pinned_list',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  CupertinoIcons.pin,
+                                                  size: 18,
+                                                ),
+                                                SizedBox(width: 10),
+                                                Text('Pinned Messages'),
+                                              ],
+                                            ),
+                                          ),
                                           if (dialog?.peerKind ==
                                                   PeerKind.user &&
                                               dialog?.peerId !=
@@ -1981,63 +1968,145 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             borderRadius: BorderRadius.circular(18),
                             child: Material(
                               color: Colors.transparent,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(18),
-                                onTap: () => _jumpToMessage(pinned.id),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 6,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 2.5,
-                                        height: 24,
-                                        decoration: BoxDecoration(
-                                          color: theme.colorScheme.primary,
-                                          borderRadius:
-                                              BorderRadius.circular(2),
-                                        ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      borderRadius: const BorderRadius.horizontal(
+                                        left: Radius.circular(18),
                                       ),
-                                      const SizedBox(width: 9),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
+                                      onTap: () {
+                                        _jumpToMessage(pinned.id);
+                                        if (pinnedList.length > 1) {
+                                          setState(() {
+                                            _pinnedCycleIndex =
+                                                (_pinnedCycleIndex + 1) %
+                                                    pinnedList.length;
+                                          });
+                                        }
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          12,
+                                          6,
+                                          8,
+                                          6,
+                                        ),
+                                        child: Row(
                                           children: [
-                                            Text(
-                                              'Pinned Message',
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color:
-                                                    theme.colorScheme.primary,
-                                              ),
+                                            // Segmented vertical progress bar when multiple pinned messages exist!
+                                            Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                for (var seg = 0;
+                                                    seg <
+                                                        pinnedList.length
+                                                            .clamp(1, 4);
+                                                    seg++)
+                                                  Container(
+                                                    width: 2.6,
+                                                    height: pinnedList.length > 1
+                                                        ? (24 /
+                                                                pinnedList.length
+                                                                    .clamp(1, 4)) -
+                                                            1.5
+                                                        : 24,
+                                                    margin: EdgeInsets.only(
+                                                      bottom: seg + 1 <
+                                                              pinnedList.length
+                                                                  .clamp(1, 4)
+                                                          ? 1.5
+                                                          : 0,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: seg ==
+                                                              (_pinnedCycleIndex %
+                                                                  pinnedList
+                                                                      .length
+                                                                      .clamp(
+                                                                        1,
+                                                                        4,
+                                                                      ))
+                                                          ? theme
+                                                              .colorScheme
+                                                              .primary
+                                                          : theme
+                                                              .colorScheme
+                                                              .primary
+                                                              .withValues(
+                                                                alpha: 0.28,
+                                                              ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        2,
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
                                             ),
-                                            Text(
-                                              pinned.text.isNotEmpty
-                                                  ? pinned.text
-                                                      .replaceAll('\n', ' ')
-                                                  : '[${pinned.media.kind}]',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 12.5,
-                                                color: colors.secondaryText,
+                                            const SizedBox(width: 9),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    pinnedList.length > 1
+                                                        ? 'Pinned Message #${pinnedList.length - (_pinnedCycleIndex % pinnedList.length)} (${pinnedList.length})'
+                                                        : 'Pinned Message',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: theme
+                                                          .colorScheme.primary,
+                                                    ),
+                                                  ),
+                                                  Text(
+                                                    pinned.text.isNotEmpty
+                                                        ? pinned.text
+                                                            .replaceAll(
+                                                              '\n',
+                                                              ' ',
+                                                            )
+                                                        : '[${pinned.media.kind}]',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      color:
+                                                          colors.secondaryText,
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ],
                                         ),
                                       ),
-                                      Icon(
-                                        CupertinoIcons.pin,
-                                        size: 16,
-                                        color: colors.secondaryText,
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                  IconButton(
+                                    tooltip: 'All pinned messages',
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 36,
+                                      minHeight: 36,
+                                    ),
+                                    icon: Icon(
+                                      pinnedList.length > 1
+                                          ? CupertinoIcons.list_bullet
+                                          : CupertinoIcons.pin,
+                                      size: 17.5,
+                                      color: colors.secondaryText,
+                                    ),
+                                    onPressed: () =>
+                                        _openPinnedList(headerTitle),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -2527,7 +2596,7 @@ class _IosMessageRow extends StatelessWidget {
     this.onTapReply,
     required this.onLongPress,
     required this.onDoubleTap,
-    required this.onTapPhoto,
+    required this.onOpenMedia,
     required this.onDownloadMedia,
   });
 
@@ -2549,7 +2618,7 @@ class _IosMessageRow extends StatelessWidget {
   final VoidCallback? onTapReply;
   final VoidCallback onLongPress;
   final VoidCallback onDoubleTap;
-  final void Function(String path) onTapPhoto;
+  final VoidCallback onOpenMedia;
   final VoidCallback onDownloadMedia;
 
   @override
@@ -2750,7 +2819,7 @@ class _IosMessageRow extends StatelessWidget {
               if (message.media.isPhoto) ...[
                 if (hasLocalMedia && mediaPath != null)
                   GestureDetector(
-                    onTap: () => onTapPhoto(mediaPath),
+                    onTap: onOpenMedia,
                     child: Stack(
                       children: [
                         ClipRRect(
@@ -2809,7 +2878,10 @@ class _IosMessageRow extends StatelessWidget {
                   )
                 else
                   GestureDetector(
-                    onTap: onDownloadMedia,
+                    onTap: () {
+                      onDownloadMedia();
+                      onOpenMedia();
+                    },
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(
                         (cornerRadius - 3).clamp(6, 16),
@@ -2847,20 +2919,7 @@ class _IosMessageRow extends StatelessWidget {
                 ),
               ] else if (message.media.isVideo) ...[
                 GestureDetector(
-                  onTap: () {
-                    if (hasLocalMedia) {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => VideoPlayerLightbox(
-                            filePath: mediaPath!,
-                            caption: message.text,
-                          ),
-                        ),
-                      );
-                    } else {
-                      onDownloadMedia();
-                    }
-                  },
+                  onTap: onOpenMedia,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(
                       (cornerRadius - 3).clamp(6, 16),
@@ -2970,7 +3029,7 @@ class _IosMessageRow extends StatelessWidget {
               ] else if (message.media.isImageDocument &&
                   (hasLocalMedia || hasThumb)) ...[
                 GestureDetector(
-                  onTap: () => onTapPhoto(hasLocalMedia ? mediaPath! : thumbPath!),
+                  onTap: onOpenMedia,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(
                       (cornerRadius - 3).clamp(6, 16),

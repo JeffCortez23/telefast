@@ -595,6 +595,9 @@ pub enum BackendCommand {
         message_id: i32,
         auto_download: bool,
     },
+    LoadPinnedMessages {
+        chat_id: i64,
+    },
     GlobalSearch {
         query: String,
         filter: String,
@@ -765,6 +768,10 @@ pub enum BackendEvent {
     PinnedMessageLoaded {
         chat_id: i64,
         message: Option<ChatMessage>,
+    },
+    PinnedMessagesLoaded {
+        chat_id: i64,
+        messages: Vec<ChatMessage>,
     },
     JumpToMessageReady {
         chat_id: i64,

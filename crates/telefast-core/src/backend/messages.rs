@@ -983,28 +983,79 @@ fn trigger_preview_predownloads(state: &Arc<BackendState>, msgs: &[ChatMessage])
     }
 }
 
-/// Fetch latest pinned message using `InputMessagesFilterPinned`.
-async fn load_pinned_message(state: Arc<BackendState>, chat_id: i64, peer_ref: PeerRef) {
-    let mut iter = state
-        .client
-        .search_messages(peer_ref)
-        .filter(tl::enums::MessagesFilter::InputMessagesFilterPinned)
-        .limit(1);
+/// Fetch ALL pinned messages for a chat/group in a single RPC using `InputMessagesFilterPinned`.
+pub async fn load_all_pinned_messages(state: Arc<BackendState>, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    load_pinned_message(state, chat_id, peer_ref).await;
+}
 
-    let pinned = match iter.next().await {
-        Ok(Some(msg)) => Some(convert_message(&msg, chat_id, None, &state.paths)),
-        _ => state
-            .client
-            .get_pinned_message(peer_ref)
-            .await
-            .ok()
-            .flatten()
-            .map(|m| convert_message(&m, chat_id, None, &state.paths)),
+/// Fetch all pinned messages (up to 100) using a single direct `messages.search` RPC
+/// with `InputMessagesFilterPinned`, emitting both `PinnedMessageLoaded` (latest) and
+/// `PinnedMessagesLoaded` (complete list, newest first).
+async fn load_pinned_message(state: Arc<BackendState>, chat_id: i64, peer_ref: PeerRef) {
+    let req = tl::functions::messages::Search {
+        peer: peer_ref.into(),
+        q: String::new(),
+        from_id: None,
+        saved_peer_id: None,
+        saved_reaction: None,
+        top_msg_id: None,
+        filter: tl::enums::MessagesFilter::InputMessagesFilterPinned,
+        min_date: 0,
+        max_date: 0,
+        offset_id: 0,
+        add_offset: 0,
+        limit: 100,
+        max_id: 0,
+        min_id: 0,
+        hash: 0,
     };
 
+    let mut pinned_list: Vec<ChatMessage> = Vec::new();
+    let mut media_entries = Vec::new();
+
+    if let Ok(res) = state.client.invoke(&req).await {
+        let (tl_msgs, tl_users, tl_chats) = unpack_tl_messages(res);
+        let mut names = collect_cached_peer_names(&state).await;
+        names.extend(build_sender_name_map(&tl_users, &tl_chats));
+        for raw_m in tl_msgs {
+            if let Some((cm, maybe_media)) =
+                convert_raw_tl_message(&raw_m, chat_id, None, &names, &state.paths)
+            {
+                if let Some(m) = maybe_media {
+                    media_entries.push(((chat_id, cm.id), m));
+                }
+                pinned_list.push(cm);
+            }
+        }
+    }
+
+    if pinned_list.is_empty()
+        && let Ok(Some(m)) = state.client.get_pinned_message(peer_ref).await
+    {
+        if let Some(media_obj) = m.media() {
+            media_entries.push(((chat_id, m.id()), media_obj));
+        }
+        pinned_list.push(convert_message(&m, chat_id, None, &state.paths));
+    }
+
+    if !media_entries.is_empty() {
+        let mut idx = state.media_index.write().await;
+        for (k, m) in media_entries {
+            idx.insert(k, m);
+        }
+    }
+
+    let latest = pinned_list.first().cloned();
     state.events.send(BackendEvent::PinnedMessageLoaded {
         chat_id,
-        message: pinned,
+        message: latest,
+    });
+    state.events.send(BackendEvent::PinnedMessagesLoaded {
+        chat_id,
+        messages: pinned_list,
     });
 }
 

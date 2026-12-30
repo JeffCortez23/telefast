@@ -9,6 +9,7 @@ import '../../../../domain/models/telefast_models.dart';
 import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
+import '../../camera/views/in_app_camera_screen.dart';
 import '../../conversation/views/conversation_screen.dart';
 import 'drawer_modals.dart';
 import 'forum_topics_screen.dart';
@@ -159,6 +160,80 @@ class _ChatsScreenState extends State<ChatsScreen> {
           chatId: dialog.peerId,
         ),
       ),
+    );
+  }
+
+  Future<void> _openQuickCamera() async {
+    final result = await InAppCameraScreen.open(context);
+    if (result == null || !mounted) return;
+    final repo = widget.repository;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final targets = repo.dialogs.where((d) => !d.archived).toList();
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          minChildSize: 0.35,
+          maxChildSize: 0.9,
+          builder: (_, scrollCtrl) => Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Send to...',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  controller: scrollCtrl,
+                  itemCount: targets.length,
+                  itemBuilder: (_, i) {
+                    final d = targets[i];
+                    return ListTile(
+                      leading: AvatarView(
+                        peerId: d.peerId,
+                        title: d.title,
+                        avatarPath: d.avatarPath,
+                        radius: 21,
+                      ),
+                      title: Text(d.title),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        if (result.isVideo) {
+                          repo.sendVideoNote(
+                            d.peerId,
+                            result.path,
+                            durationSecs: result.durationSecs < 1
+                                ? 1
+                                : result.durationSecs,
+                            roundMessage: result.roundMessage,
+                            caption:
+                                result.roundMessage ? '' : result.caption,
+                          );
+                        } else {
+                          repo.sendAttachment(
+                            d.peerId,
+                            result.path,
+                            caption: result.caption,
+                          );
+                        }
+                        _openChat(d);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -868,13 +943,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                     height: 42,
                     minWidth: 42,
                     padding: EdgeInsets.zero,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => NewGroupScreen(repository: repo),
-                        ),
-                      );
-                    },
+                    onTap: _openQuickCamera,
                     child: Icon(
                       CupertinoIcons.camera,
                       size: 19.5,

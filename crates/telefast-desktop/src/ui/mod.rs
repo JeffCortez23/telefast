@@ -590,7 +590,8 @@ impl TeleFastApp {
                         self.pinned_messages.remove(&chat_id);
                     }
                 }
-                BackendEvent::JumpToMessageReady { .. }
+                BackendEvent::PinnedMessagesLoaded { .. }
+                | BackendEvent::JumpToMessageReady { .. }
                 | BackendEvent::GlobalSearchResults { .. } => {}
                 BackendEvent::NewMessage { chat_id, message } => {
                     let topic_id = message.topic_id;

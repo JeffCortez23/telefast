@@ -11,7 +11,7 @@ import '../../../../domain/models/telefast_models.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../conversation/views/conversation_screen.dart';
-import '../../conversation/views/media_players.dart';
+import '../../conversation/views/media_viewer_screen.dart';
 
 /// Multi-tab Global Search screen (`Chats | Channels | Media | Links | Files | Music | Voice`)
 /// backed by real Telegram MTProto `contacts.search` + `messages.searchGlobal`
@@ -778,22 +778,18 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         final exists = FileExistenceCache.exists(p);
         return GestureDetector(
           onTap: () {
-            if (m.media.isVideo && FileExistenceCache.exists(m.media.localPath)) {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => VideoPlayerLightbox(
-                    filePath: m.media.localPath!,
-                    caption: m.text,
-                  ),
-                ),
-              );
-            } else {
-              _openChatById(
+            InAppMediaViewer.open(
+              context,
+              repository: widget.repository,
+              chatId: m.chatId,
+              initialMessageId: m.id,
+              fallbackItems: items,
+              onJumpToMessage: (msgId) => _openChatById(
                 m.chatId,
                 fallbackTitle: m.senderName,
-                jumpToMessageId: m.id,
-              );
-            }
+                jumpToMessageId: msgId,
+              ),
+            );
           },
           child: Container(
             color: colors.iosCardBg,

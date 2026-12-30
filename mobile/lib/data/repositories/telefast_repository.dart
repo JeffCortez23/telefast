@@ -57,6 +57,7 @@ class TeleFastRepository extends ChangeNotifier {
   final Map<String, List<ChatMessage>> _messagesByThread = {};
   final Map<String, bool> _hasMoreByThread = {};
   final Map<int, ChatMessage?> _pinnedByChat = {};
+  final Map<int, List<ChatMessage>> _pinnedListByChat = {};
   final Map<int, List<SharedLink>> _linksByChat = {};
   final Map<int, String> _draftsByChat = {};
   final Set<int> _requestedAvatars = {};
@@ -149,6 +150,17 @@ class TeleFastRepository extends ChangeNotifier {
       List.unmodifiable(_topicsByChat[chatId] ?? const []);
 
   ChatMessage? pinnedMessageFor(int chatId) => _pinnedByChat[chatId];
+
+  List<ChatMessage> pinnedMessagesFor(int chatId) {
+    final list = _pinnedListByChat[chatId];
+    if (list != null && list.isNotEmpty) return List.unmodifiable(list);
+    final single = _pinnedByChat[chatId];
+    return single != null ? List.unmodifiable([single]) : const [];
+  }
+
+  void loadPinnedMessages(int chatId) {
+    _safeSend('LoadPinnedMessages', {'chat_id': chatId});
+  }
 
   List<SharedLink> sharedLinksFor(int chatId) =>
       List.unmodifiable(_linksByChat[chatId] ?? const []);
@@ -362,6 +374,7 @@ class TeleFastRepository extends ChangeNotifier {
     _topicsByChat.clear();
     _messagesByThread.clear();
     _pinnedByChat.clear();
+    _pinnedListByChat.clear();
     _linksByChat.clear();
     _draftsByChat.clear();
     _requestedAvatars.clear();
@@ -1030,6 +1043,16 @@ class TeleFastRepository extends ChangeNotifier {
         _pinnedByChat[chatId] = msgJson == null
             ? null
             : ChatMessage.fromJson(msgJson as Map<String, dynamic>);
+        notifyListeners();
+
+      case 'PinnedMessagesLoaded':
+        final map = data as Map<String, dynamic>;
+        final chatId = (map['chat_id'] as num).toInt();
+        final list = (map['messages'] as List<dynamic>? ?? const [])
+            .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _pinnedListByChat[chatId] = list;
+        _pinnedByChat[chatId] = list.isNotEmpty ? list.first : null;
         notifyListeners();
 
       case 'JumpToMessageReady':

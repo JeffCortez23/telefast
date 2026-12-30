@@ -11,6 +11,7 @@ import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../calls/views/call_screen.dart';
+import 'media_viewer_screen.dart';
 
 /// Authentic Telegram iOS 26 Full-Bleed Hero Contact / Chat Profile Screen:
 /// edge-to-edge hero avatar banner, floating Liquid Glass `<` & `Edit` pills,
@@ -545,19 +546,26 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                               final msg = mediaItems[index];
                               final preview =
                                   msg.media.localPath ?? msg.media.thumbPath;
-                              final exists = preview != null &&
-                                  preview.isNotEmpty &&
-                                  File(preview).existsSync();
-                              return Container(
-                                color: colors.iosCardBg,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (exists)
-                                      Image.file(
-                                        File(preview),
-                                        fit: BoxFit.cover,
-                                      )
+                              final exists = FileExistenceCache.exists(preview);
+                              return GestureDetector(
+                                onTap: () => InAppMediaViewer.open(
+                                  context,
+                                  repository: widget.repository,
+                                  chatId: widget.chatId,
+                                  initialMessageId: msg.id,
+                                  fallbackItems: mediaItems,
+                                ),
+                                child: Container(
+                                  color: colors.iosCardBg,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (exists)
+                                        Image.file(
+                                          File(preview!),
+                                          fit: BoxFit.cover,
+                                          cacheWidth: 320,
+                                        )
                                     else
                                       Center(
                                         child: Icon(
@@ -609,6 +617,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                       ),
                                   ],
                                 ),
+                              ),
                               );
                             },
                             childCount: mediaItems.length,
