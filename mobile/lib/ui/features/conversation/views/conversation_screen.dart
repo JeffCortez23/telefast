@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
@@ -15,6 +20,7 @@ import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import 'chat_info_screen.dart';
 import 'emoji_sticker_picker.dart';
+import 'media_players.dart';
 
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({
@@ -39,6 +45,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
   final _composerFocus = FocusNode();
   final _scrollController = ScrollController();
   final _inChatSearchController = TextEditingController();
+  final _imagePicker = ImagePicker();
+  AudioRecorder? _voiceRecorder;
 
   ChatMessage? _replyingTo;
   ChatMessage? _editingMessage;
@@ -51,6 +59,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
   final Set<int> _selectedMessageIds = {};
   List<(String, String)> _keywordSuggestions = const [];
   int _keywordColonIndex = -1;
+
+  bool _videoNoteMode = false;
+  bool _recordingVoice = false;
+  int _voiceRecordSecs = 0;
+  Timer? _voiceTimer;
 
   @override
   void initState() {
@@ -90,6 +103,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   @override
   void dispose() {
+    _voiceTimer?.cancel();
+    _voiceRecorder?.dispose();
     if (_editingMessage == null) {
       widget.repository.setDraft(widget.chatId, _composerController.text);
     }
@@ -239,6 +254,30 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 
   Future<void> _pickAndSendAttachment() async {
+    _composerFocus.unfocus();
+    final action = await showLiquidAttachmentSheet(
+      context,
+      glassEnabled: widget.repository.neko.transparentBars,
+    );
+    if (action == null || !mounted) return;
+
+    switch (action) {
+      case AttachmentAction.cameraPhoto:
+        await _captureCameraPhoto();
+      case AttachmentAction.cameraVideo:
+        await _captureCameraVideo(roundMessage: false);
+      case AttachmentAction.galleryMedia:
+        await _pickGalleryMedia();
+      case AttachmentAction.videoNote:
+        await _captureCameraVideo(roundMessage: true);
+      case AttachmentAction.voiceNote:
+        await _startVoiceRecording();
+      case AttachmentAction.fileDocument:
+        await _pickRawFile();
+    }
+  }
+
+  Future<void> _pickRawFile() async {
     final files = await FilePicker.pickFiles();
     if (files.isEmpty) return;
     final path = files.first.path;
@@ -255,6 +294,192 @@ class _ConversationScreenState extends State<ConversationScreen> {
     _composerController.clear();
     if (_replyingTo != null) {
       setState(() => _replyingTo = null);
+    }
+  }
+
+  Future<void> _captureCameraPhoto() async {
+    try {
+      final shot = await _imagePicker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 90,
+      );
+      if (shot == null || !mounted) return;
+      final caption = _composerController.text.trim();
+      widget.repository.sendAttachment(
+        widget.chatId,
+        shot.path,
+        caption: caption,
+        replyTo: _replyingTo?.id,
+        topicId: widget.topicId,
+      );
+      _composerController.clear();
+      if (_replyingTo != null) setState(() => _replyingTo = null);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Camera unavailable: $err')),
+        );
+      }
+    }
+  }
+
+  Future<void> _captureCameraVideo({required bool roundMessage}) async {
+    try {
+      final clip = await _imagePicker.pickVideo(
+        source: ImageSource.camera,
+        preferredCameraDevice:
+            roundMessage ? CameraDevice.front : CameraDevice.rear,
+        maxDuration: Duration(seconds: roundMessage ? 60 : 300),
+      );
+      if (clip == null || !mounted) return;
+      final caption = _composerController.text.trim();
+      widget.repository.sendVideoNote(
+        widget.chatId,
+        clip.path,
+        roundMessage: roundMessage,
+        caption: roundMessage ? '' : caption,
+        replyTo: _replyingTo?.id,
+        topicId: widget.topicId,
+      );
+      if (!roundMessage) _composerController.clear();
+      if (_replyingTo != null) setState(() => _replyingTo = null);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Video capture failed: $err')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickGalleryMedia() async {
+    try {
+      final picked = await _imagePicker.pickMedia();
+      if (picked == null || !mounted) return;
+      final lower = picked.path.toLowerCase();
+      final isVideo = lower.endsWith('.mp4') ||
+          lower.endsWith('.mov') ||
+          lower.endsWith('.m4v') ||
+          lower.endsWith('.webm') ||
+          lower.endsWith('.mkv');
+      final caption = _composerController.text.trim();
+      if (isVideo) {
+        widget.repository.sendVideoNote(
+          widget.chatId,
+          picked.path,
+          roundMessage: false,
+          caption: caption,
+          replyTo: _replyingTo?.id,
+          topicId: widget.topicId,
+        );
+      } else {
+        widget.repository.sendAttachment(
+          widget.chatId,
+          picked.path,
+          caption: caption,
+          replyTo: _replyingTo?.id,
+          topicId: widget.topicId,
+        );
+      }
+      _composerController.clear();
+      if (_replyingTo != null) setState(() => _replyingTo = null);
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gallery picker failed: $err')),
+        );
+      }
+    }
+  }
+
+  Future<void> _startVoiceRecording() async {
+    try {
+      _voiceRecorder ??= AudioRecorder();
+      final allowed = await _voiceRecorder!.hasPermission();
+      if (!allowed) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Microphone permission is required for voice notes'),
+            ),
+          );
+        }
+        return;
+      }
+      final tmp = await getTemporaryDirectory();
+      final outPath =
+          '${tmp.path}/telefast_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _voiceRecorder!.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 64000,
+          sampleRate: 44100,
+        ),
+        path: outPath,
+      );
+      HapticFeedback.mediumImpact();
+      _voiceTimer?.cancel();
+      setState(() {
+        _recordingVoice = true;
+        _voiceRecordSecs = 0;
+        _showPicker = false;
+      });
+      _voiceTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && _recordingVoice) {
+          setState(() => _voiceRecordSecs += 1);
+        }
+      });
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not start recording: $err')),
+        );
+      }
+    }
+  }
+
+  Future<void> _cancelVoiceRecording() async {
+    _voiceTimer?.cancel();
+    HapticFeedback.lightImpact();
+    try {
+      final path = await _voiceRecorder?.stop();
+      if (path != null && File(path).existsSync()) {
+        File(path).deleteSync();
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _recordingVoice = false;
+        _voiceRecordSecs = 0;
+      });
+    }
+  }
+
+  Future<void> _finishAndSendVoiceRecording() async {
+    _voiceTimer?.cancel();
+    final dur = _voiceRecordSecs < 1 ? 1 : _voiceRecordSecs;
+    HapticFeedback.mediumImpact();
+    String? path;
+    try {
+      path = await _voiceRecorder?.stop();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _recordingVoice = false;
+        _voiceRecordSecs = 0;
+      });
+    }
+    if (path != null && path.isNotEmpty && File(path).existsSync()) {
+      widget.repository.sendVoiceNote(
+        widget.chatId,
+        path,
+        durationSecs: dur,
+        replyTo: _replyingTo?.id,
+        topicId: widget.topicId,
+      );
+      if (_replyingTo != null && mounted) {
+        setState(() => _replyingTo = null);
+      }
     }
   }
 
@@ -1468,117 +1693,207 @@ class _ConversationScreenState extends State<ConversationScreen> {
                   ),
                 ),
               ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                // Unified Telegram iOS 26 Liquid Glass Input Capsule (`[📎 Message 😊]`)
-                Expanded(
-                  child: LiquidGlassSurface(
+            if (_recordingVoice)
+              Row(
+                children: [
+                  LiquidGlassButton(
                     enabled: transparentBars,
-                    borderRadius: BorderRadius.circular(22),
-                    blurSigma: 28,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        IconButton(
-                          tooltip: 'Attach file',
-                          padding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
-                          constraints: const BoxConstraints(),
-                          icon: Icon(
-                            CupertinoIcons.paperclip,
-                            color: colors.secondaryText,
-                            size: 20.5,
-                          ),
-                          onPressed: _pickAndSendAttachment,
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _composerController,
-                            focusNode: _composerFocus,
-                            minLines: 1,
-                            maxLines: 5,
-                            textCapitalization: TextCapitalization.sentences,
-                            onChanged: (v) {
-                              _onComposerChanged(v);
-                              setState(() {});
-                            },
-                            style: const TextStyle(fontSize: 15.5),
-                            decoration: InputDecoration(
-                              hintText: _editingMessage != null
-                                  ? 'Edit message...'
-                                  : 'Message',
-                              hintStyle: TextStyle(
-                                color: colors.secondaryText,
-                                fontSize: 15.5,
-                              ),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.fromLTRB(
-                                6,
-                                10,
-                                4,
-                                10,
-                              ),
-                              border: InputBorder.none,
-                            ),
-                            onSubmitted: (_) => _send(),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Emoji & Stickers',
-                          padding: const EdgeInsets.fromLTRB(4, 9, 10, 9),
-                          constraints: const BoxConstraints(),
-                          icon: Icon(
-                            _showPicker
-                                ? CupertinoIcons.keyboard
-                                : CupertinoIcons.smiley,
-                            size: 21,
-                            color: _showPicker
-                                ? theme.colorScheme.primary
-                                : colors.secondaryText,
-                          ),
-                          onPressed: () {
-                            if (_showPicker) {
-                              setState(() => _showPicker = false);
-                              _composerFocus.requestFocus();
-                            } else {
-                              _composerFocus.unfocus();
-                              setState(() => _showPicker = true);
-                            }
-                          },
-                        ),
-                      ],
+                    height: 42,
+                    minWidth: 42,
+                    padding: EdgeInsets.zero,
+                    onTap: _cancelVoiceRecording,
+                    child: const Icon(
+                      CupertinoIcons.trash,
+                      color: Color(0xFFFF3B30),
+                      size: 20,
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                LiquidGlassButton(
-                  enabled: transparentBars,
-                  height: 42,
-                  minWidth: 42,
-                  padding: EdgeInsets.zero,
-                  tintColor: hasText
-                      ? theme.colorScheme.primary.withValues(alpha: 0.90)
-                      : null,
-                  onTap: hasText
-                      ? _send
-                      : () {
-                          _composerFocus.unfocus();
-                          setState(() => _showPicker = !_showPicker);
-                        },
-                  child: Icon(
-                    _editingMessage != null
-                        ? CupertinoIcons.checkmark_alt
-                        : (hasText
-                            ? CupertinoIcons.arrow_up
-                            : CupertinoIcons.sparkles),
-                    color: hasText
-                        ? theme.colorScheme.onPrimary
-                        : colors.secondaryText,
-                    size: 20,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: LiquidGlassSurface(
+                      enabled: transparentBars,
+                      borderRadius: BorderRadius.circular(22),
+                      blurSigma: 28,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 9,
+                            height: 9,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFF3B30),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Text(
+                            '${_voiceRecordSecs ~/ 60}:${(_voiceRecordSecs % 60).toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Recording voice note…',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: colors.secondaryText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 8),
+                  LiquidGlassButton(
+                    enabled: transparentBars,
+                    height: 42,
+                    minWidth: 42,
+                    padding: EdgeInsets.zero,
+                    tintColor: theme.colorScheme.primary.withValues(alpha: 0.94),
+                    onTap: _finishAndSendVoiceRecording,
+                    child: Icon(
+                      CupertinoIcons.arrow_up,
+                      color: theme.colorScheme.onPrimary,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              )
+            else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  // Unified Telegram iOS 26 Liquid Glass Input Capsule (`[📎 Message 😊]`)
+                  Expanded(
+                    child: LiquidGlassSurface(
+                      enabled: transparentBars,
+                      borderRadius: BorderRadius.circular(22),
+                      blurSigma: 28,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          IconButton(
+                            tooltip: 'Attach media or file',
+                            padding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
+                            constraints: const BoxConstraints(),
+                            icon: Icon(
+                              CupertinoIcons.paperclip,
+                              color: colors.secondaryText,
+                              size: 20.5,
+                            ),
+                            onPressed: _pickAndSendAttachment,
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _composerController,
+                              focusNode: _composerFocus,
+                              minLines: 1,
+                              maxLines: 5,
+                              textCapitalization: TextCapitalization.sentences,
+                              onChanged: (v) {
+                                _onComposerChanged(v);
+                                setState(() {});
+                              },
+                              style: const TextStyle(fontSize: 15.5),
+                              decoration: InputDecoration(
+                                hintText: _editingMessage != null
+                                    ? 'Edit message...'
+                                    : 'Message',
+                                hintStyle: TextStyle(
+                                  color: colors.secondaryText,
+                                  fontSize: 15.5,
+                                ),
+                                isDense: true,
+                                contentPadding: const EdgeInsets.fromLTRB(
+                                  6,
+                                  10,
+                                  4,
+                                  10,
+                                ),
+                                border: InputBorder.none,
+                              ),
+                              onSubmitted: (_) => _send(),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Emoji & Stickers',
+                            padding: const EdgeInsets.fromLTRB(4, 9, 10, 9),
+                            constraints: const BoxConstraints(),
+                            icon: Icon(
+                              _showPicker
+                                  ? CupertinoIcons.keyboard
+                                  : CupertinoIcons.smiley,
+                              size: 21,
+                              color: _showPicker
+                                  ? theme.colorScheme.primary
+                                  : colors.secondaryText,
+                            ),
+                            onPressed: () {
+                              if (_showPicker) {
+                                setState(() => _showPicker = false);
+                                _composerFocus.requestFocus();
+                              } else {
+                                _composerFocus.unfocus();
+                                setState(() => _showPicker = true);
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onLongPress: hasText
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _videoNoteMode = !_videoNoteMode);
+                          },
+                    child: LiquidGlassButton(
+                      enabled: transparentBars,
+                      height: 42,
+                      minWidth: 42,
+                      padding: EdgeInsets.zero,
+                      tintColor: hasText
+                          ? theme.colorScheme.primary.withValues(alpha: 0.94)
+                          : null,
+                      onTap: hasText
+                          ? _send
+                          : () {
+                              if (_videoNoteMode) {
+                                _captureCameraVideo(roundMessage: true);
+                              } else {
+                                _startVoiceRecording();
+                              }
+                            },
+                      child: Icon(
+                        _editingMessage != null
+                            ? CupertinoIcons.checkmark_alt
+                            : (hasText
+                                ? CupertinoIcons.arrow_up
+                                : (_videoNoteMode
+                                    ? CupertinoIcons.video_camera
+                                    : CupertinoIcons.mic)),
+                        color: hasText
+                            ? theme.colorScheme.onPrimary
+                            : theme.colorScheme.onSurface,
+                        size: 20.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
@@ -1984,12 +2299,23 @@ class _IosMessageRow extends StatelessWidget {
                     ),
                   ),
                 if (message.text.isNotEmpty) const SizedBox(height: 6),
+              ] else if (message.media.isRoundVideo) ...[
+                CircularVideoNoteBubble(
+                  media: message.media,
+                  onDownload: onDownloadMedia,
+                ),
               ] else if (message.media.isVideo) ...[
                 GestureDetector(
                   onTap: () {
                     if (hasLocalMedia) {
-                      final uri = Uri.file(mediaPath);
-                      launchUrl(uri, mode: LaunchMode.externalApplication);
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => VideoPlayerLightbox(
+                            filePath: mediaPath,
+                            caption: message.text,
+                          ),
+                        ),
+                      );
                     } else {
                       onDownloadMedia();
                     }
@@ -2229,31 +2555,84 @@ class _IosMessageRow extends StatelessWidget {
                     ),
                   ),
                 ),
+              ] else if (message.media.isAudio) ...[
+                VoiceNoteBubble(
+                  media: message.media,
+                  outgoing: outgoing,
+                  textColor: textColor,
+                  onDownload: onDownloadMedia,
+                ),
+                if (message.text.isNotEmpty) const SizedBox(height: 6),
               ] else if (!message.media.isNone && !message.media.isSticker) ...[
-                Container(
-                  margin: const EdgeInsets.only(bottom: 4),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(CupertinoIcons.doc_fill, size: 17),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          message.media.fileName ?? message.media.kind,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, color: textColor),
+                GestureDetector(
+                  onTap: () {
+                    if (hasLocalMedia) {
+                      OpenFilex.open(mediaPath);
+                    } else {
+                      onDownloadMedia();
+                    }
+                  },
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: theme.colorScheme.primary
+                                .withValues(alpha: 0.20),
+                          ),
+                          child: Icon(
+                            hasLocalMedia
+                                ? CupertinoIcons.doc_fill
+                                : CupertinoIcons.arrow_down_to_line,
+                            size: 17,
+                            color: outgoing
+                                ? textColor
+                                : theme.colorScheme.primary,
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 9),
+                        Flexible(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                message.media.fileName ?? message.media.kind,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: textColor,
+                                ),
+                              ),
+                              Text(
+                                hasLocalMedia
+                                    ? '${formatBytes(message.media.sizeBytes)} · Tap to open'
+                                    : '${formatBytes(message.media.sizeBytes)} · Tap to download',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: textColor.withValues(alpha: 0.70),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],

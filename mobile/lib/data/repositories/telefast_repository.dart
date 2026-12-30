@@ -85,6 +85,9 @@ class TeleFastRepository extends ChangeNotifier {
   bool _pendingCallsLoad = false;
   bool _pendingSessionsLoad = false;
 
+  ActiveCallState? _activeCall;
+  ActiveCallState? get activeCall => _activeCall;
+
   int? _activeChatId;
   int? get activeChatId => _activeChatId;
 
@@ -325,6 +328,82 @@ class TeleFastRepository extends ChangeNotifier {
       'caption': caption.trim(),
       'reply_to': replyTo,
     });
+    notifyListeners();
+  }
+
+  void sendVoiceNote(
+    int chatId,
+    String filePath, {
+    required int durationSecs,
+    int? replyTo,
+    int? topicId,
+  }) {
+    _safeSend('SendVoiceNote', {
+      'chat_id': chatId,
+      'topic_id': topicId,
+      'path': filePath,
+      'duration_secs': durationSecs < 1 ? 1 : durationSecs,
+      'reply_to': replyTo,
+    });
+  }
+
+  void sendVideoNote(
+    int chatId,
+    String filePath, {
+    int durationSecs = 5,
+    int width = 480,
+    int height = 480,
+    bool roundMessage = true,
+    String caption = '',
+    int? replyTo,
+    int? topicId,
+  }) {
+    _draftsByChat.remove(chatId);
+    _safeSend('SendVideoNote', {
+      'chat_id': chatId,
+      'topic_id': topicId,
+      'path': filePath,
+      'duration_secs': durationSecs < 1 ? 1 : durationSecs,
+      'width': width,
+      'height': height,
+      'round_message': roundMessage,
+      'caption': caption.trim(),
+      'reply_to': replyTo,
+    });
+    notifyListeners();
+  }
+
+  void startCall(int peerId, {required bool video}) {
+    final dialog = dialogById(peerId);
+    _activeCall = ActiveCallState(
+      callId: 0,
+      accessHash: 0,
+      peerId: peerId,
+      peerTitle: dialog?.title ?? 'User $peerId',
+      video: video,
+      phase: 'Requesting',
+      detail: 'Connecting via Telegram MTProto…',
+    );
+    notifyListeners();
+    _safeSend('StartCall', {'peer_id': peerId, 'video': video});
+  }
+
+  void discardCall({int durationSecs = 0}) {
+    final current = _activeCall;
+    if (current != null) {
+      _safeSend('DiscardCall', {
+        'call_id': current.callId,
+        'access_hash': current.accessHash,
+        'duration_secs': durationSecs,
+        'video': current.video,
+      });
+    }
+    _activeCall = null;
+    notifyListeners();
+  }
+
+  void clearEndedCall() {
+    _activeCall = null;
     notifyListeners();
   }
 
@@ -926,6 +1005,25 @@ class TeleFastRepository extends ChangeNotifier {
             (data as List<dynamic>? ?? const [])
                 .map((e) => CallRecord.fromJson(e as Map<String, dynamic>)),
           );
+        notifyListeners();
+
+      case 'CallStateChanged':
+        final map = data as Map<String, dynamic>;
+        final phase = (map['phase'] as String?) ?? 'Ended';
+        final incomingPeerId = (map['peer_id'] as num?)?.toInt() ?? 0;
+        final prev = _activeCall;
+        _activeCall = ActiveCallState(
+          callId: (map['call_id'] as num?)?.toInt() ?? (prev?.callId ?? 0),
+          accessHash:
+              (map['access_hash'] as num?)?.toInt() ?? (prev?.accessHash ?? 0),
+          peerId: incomingPeerId != 0 ? incomingPeerId : (prev?.peerId ?? 0),
+          peerTitle: ((map['peer_title'] as String?)?.isNotEmpty ?? false)
+              ? map['peer_title'] as String
+              : (prev?.peerTitle ?? 'Call'),
+          video: (map['video'] as bool?) ?? (prev?.video ?? false),
+          phase: phase,
+          detail: map['detail'] as String?,
+        );
         notifyListeners();
 
       case 'ActiveSessionsLoaded':

@@ -956,6 +956,15 @@ impl TeleFastApp {
                         save_to: Some(dest_path),
                     });
                 }
+                BackendEvent::CallStateChanged {
+                    peer_title,
+                    phase,
+                    detail,
+                    ..
+                } => {
+                    let msg = detail.unwrap_or_else(|| format!("{peer_title}: {phase}"));
+                    self.show_toast(msg, phase == "Failed");
+                }
             }
         }
     }

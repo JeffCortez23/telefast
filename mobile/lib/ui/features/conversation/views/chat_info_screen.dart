@@ -10,6 +10,7 @@ import '../../../../domain/models/telefast_models.dart';
 import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
+import '../../calls/views/call_screen.dart';
 
 /// Authentic Telegram iOS 26 Full-Bleed Hero Contact / Chat Profile Screen:
 /// edge-to-edge hero avatar banner, floating Liquid Glass `<` & `Edit` pills,
@@ -301,29 +302,27 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                   icon: CupertinoIcons.phone_fill,
                                   label: 'call',
                                   glassEnabled: glass,
-                                  onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Voice calls require native WebRTC tgcalls module',
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                  onTap: () => CallScreen.launch(
+                                    context,
+                                    repository: widget.repository,
+                                    peerId: widget.chatId,
+                                    peerTitle: d?.title ?? 'Chat',
+                                    video: false,
+                                    avatarPath: d?.avatarPath,
+                                  ),
                                 ),
                                 _HeroGlassActionOrb(
                                   icon: CupertinoIcons.videocam_fill,
                                   label: 'video',
                                   glassEnabled: glass,
-                                  onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Video calls require native WebRTC tgcalls module',
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                  onTap: () => CallScreen.launch(
+                                    context,
+                                    repository: widget.repository,
+                                    peerId: widget.chatId,
+                                    peerTitle: d?.title ?? 'Chat',
+                                    video: true,
+                                    avatarPath: d?.avatarPath,
+                                  ),
                                 ),
                                 _HeroGlassActionOrb(
                                   icon: d?.muted == true

@@ -1522,17 +1522,23 @@ fn render_bubble_media(
             duration_secs,
             size_bytes,
             local_path,
+            is_voice,
         } => {
-            let label = match (performer.as_deref(), title.as_deref()) {
-                (Some(p), Some(t)) => format!("{p} — {t}"),
-                (None, Some(t)) => t.to_owned(),
-                _ => file_name.clone(),
+            let label = if *is_voice {
+                "Voice message".to_owned()
+            } else {
+                match (performer.as_deref(), title.as_deref()) {
+                    (Some(p), Some(t)) => format!("{p} — {t}"),
+                    (None, Some(t)) => t.to_owned(),
+                    _ => file_name.clone(),
+                }
             };
+            let kind_tag = if *is_voice { "Voice" } else { "Audio" };
             render_file_card(
                 ui,
                 msg,
                 &label,
-                &format!("Audio • {}s • {}", duration_secs, format_bytes(*size_bytes)),
+                &format!("{kind_tag} • {}s • {}", duration_secs, format_bytes(*size_bytes)),
                 local_path.as_ref(),
                 palette,
                 action_download_media,

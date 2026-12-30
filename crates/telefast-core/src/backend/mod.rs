@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod calls;
 pub mod dialogs;
 pub mod media;
 pub mod messages;
@@ -282,6 +283,60 @@ async fn run_backend(
             } => {
                 tokio::spawn(async move {
                     messages::send_attachment(st, chat_id, topic_id, path, caption, reply_to).await;
+                });
+            }
+            BackendCommand::SendVoiceNote {
+                chat_id,
+                topic_id,
+                path,
+                duration_secs,
+                reply_to,
+            } => {
+                tokio::spawn(async move {
+                    messages::send_voice_note(st, chat_id, topic_id, path, duration_secs, reply_to)
+                        .await;
+                });
+            }
+            BackendCommand::SendVideoNote {
+                chat_id,
+                topic_id,
+                path,
+                duration_secs,
+                width,
+                height,
+                round_message,
+                caption,
+                reply_to,
+            } => {
+                tokio::spawn(async move {
+                    messages::send_video_note(
+                        st,
+                        chat_id,
+                        topic_id,
+                        path,
+                        duration_secs,
+                        width,
+                        height,
+                        round_message,
+                        caption,
+                        reply_to,
+                    )
+                    .await;
+                });
+            }
+            BackendCommand::StartCall { peer_id, video } => {
+                tokio::spawn(async move {
+                    calls::start_call(st, peer_id, video).await;
+                });
+            }
+            BackendCommand::DiscardCall {
+                call_id,
+                access_hash,
+                duration_secs,
+                video,
+            } => {
+                tokio::spawn(async move {
+                    calls::discard_call(st, call_id, access_hash, duration_secs, video).await;
                 });
             }
             BackendCommand::SendSticker {

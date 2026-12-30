@@ -638,6 +638,8 @@ class MessageMedia {
     this.durationSecs,
     this.url,
     this.title,
+    this.roundMessage = false,
+    this.isVoice = false,
   });
 
   final String kind;
@@ -652,10 +654,15 @@ class MessageMedia {
   final int? durationSecs;
   final String? url;
   final String? title;
+  final bool roundMessage;
+  final bool isVoice;
 
   bool get isNone => kind == 'None';
   bool get isPhoto => kind == 'Photo';
   bool get isVideo => kind == 'Video';
+  bool get isRoundVideo => kind == 'Video' && roundMessage;
+  bool get isAudio => kind == 'Audio';
+  bool get isVoiceNote => kind == 'Audio' && isVoice;
   bool get isSticker => kind == 'Sticker';
   bool get isWebPage => kind == 'WebPage';
   bool get isImageDocument =>
@@ -680,6 +687,8 @@ class MessageMedia {
       durationSecs: durationSecs,
       url: url,
       title: title,
+      roundMessage: roundMessage,
+      isVoice: isVoice,
     );
   }
 
@@ -706,10 +715,34 @@ class MessageMedia {
         durationSecs: (data['duration_secs'] as num?)?.toInt(),
         url: data['url'] as String?,
         title: data['title'] as String?,
+        roundMessage: (data['round_message'] as bool?) ?? false,
+        isVoice: (data['is_voice'] as bool?) ?? false,
       );
     }
     return const MessageMedia(kind: 'None');
   }
+}
+
+class ActiveCallState {
+  const ActiveCallState({
+    required this.callId,
+    required this.accessHash,
+    required this.peerId,
+    required this.peerTitle,
+    required this.video,
+    required this.phase,
+    this.detail,
+  });
+
+  final int callId;
+  final int accessHash;
+  final int peerId;
+  final String peerTitle;
+  final bool video;
+  final String phase;
+  final String? detail;
+
+  bool get isEnded => phase == 'Ended' || phase == 'Failed';
 }
 
 class ChatMessage {

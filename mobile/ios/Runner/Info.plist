@@ -29,7 +29,9 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>TeleFast needs access to your photo library to send photos and videos in chats.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>TeleFast needs access to your camera to capture photos and videos for chats.</string>
+	<string>TeleFast needs access to your camera to capture photos, videos, and video notes for chats.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>TeleFast needs access to your microphone to record voice notes, video notes, and make calls.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

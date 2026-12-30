@@ -901,7 +901,27 @@ fn convert_media(
             let thumb_candidate = paths.media_thumb_path(chat_id, msg_id);
             let thumb_path = thumb_candidate.exists().then_some(thumb_candidate);
 
-            if mime.starts_with("video/") {
+            let (is_round_video, is_voice_audio) = match &doc.raw.document {
+                Some(tl::enums::Document::Document(raw_doc)) => {
+                    let mut round = false;
+                    let mut voice = false;
+                    for attr in &raw_doc.attributes {
+                        match attr {
+                            tl::enums::DocumentAttribute::Video(v) if v.round_message => {
+                                round = true;
+                            }
+                            tl::enums::DocumentAttribute::Audio(a) if a.voice => {
+                                voice = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    (round, voice)
+                }
+                _ => (false, false),
+            };
+
+            if mime.starts_with("video/") || is_round_video {
                 let (w, h) = doc
                     .resolution()
                     .map(|(rw, rh)| (rw.max(1) as u32, rh.max(1) as u32))
@@ -914,8 +934,9 @@ fn convert_media(
                     size_bytes,
                     local_path,
                     thumb_path,
+                    round_message: is_round_video,
                 }
-            } else if mime.starts_with("audio/") {
+            } else if mime.starts_with("audio/") || is_voice_audio {
                 MediaKind::Audio {
                     file_name,
                     title: doc.audio_title().map(str::to_owned),
@@ -923,6 +944,7 @@ fn convert_media(
                     duration_secs: doc.duration().unwrap_or(0.0) as u32,
                     size_bytes,
                     local_path,
+                    is_voice: is_voice_audio,
                 }
             } else {
                 MediaKind::Document {
@@ -1197,6 +1219,168 @@ pub async fn send_attachment(
         }
         Err(err) => {
             state.toast(format!("Failed to send attachment: {err}"), true);
+        }
+    }
+}
+
+/// Upload and send a native Telegram Voice Note (`DocumentAttributeAudio { voice: true }`).
+pub async fn send_voice_note(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    path: PathBuf,
+    duration_secs: u32,
+    reply_to: Option<i32>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+
+    let uploaded = match state.client.upload_file(&path).await {
+        Ok(u) => u,
+        Err(err) => {
+            state.toast(format!("Voice note upload failed: {err}"), true);
+            return;
+        }
+    };
+
+    let mime = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("ogg" | "opus") => "audio/ogg",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        _ => "audio/mp4",
+    };
+
+    let audio_media = grammers_client::media::InputAudio::new(uploaded)
+        .mime_type(mime)
+        .voice(true)
+        .duration(std::time::Duration::from_secs(u64::from(
+            duration_secs.max(1),
+        )));
+
+    let effective_reply = reply_to.or(topic_id);
+    let input = InputMessage::new()
+        .media(audio_media)
+        .reply_to(effective_reply);
+
+    match state.client.send_message(peer_ref, input).await {
+        Ok(sent) => {
+            if let Some(m) = sent.media() {
+                state.media_index.write().await.insert((chat_id, sent.id()), m);
+            }
+            let mut cm = convert_message(&sent, chat_id, topic_id, &state.paths);
+            if let MediaKind::Audio {
+                ref mut local_path,
+                ref mut is_voice,
+                ..
+            } = cm.media
+            {
+                *is_voice = true;
+                if local_path.is_none() && path.exists() {
+                    *local_path = Some(path);
+                }
+            }
+            let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+            state.events.send(BackendEvent::NewMessage {
+                chat_id,
+                message: cm,
+            });
+        }
+        Err(err) => {
+            state.toast(format!("Failed to send voice note: {err}"), true);
+        }
+    }
+}
+
+/// Upload and send either a Telegram Circular Video Note (`round_message: true`)
+/// or a standard streaming camera video (`round_message: false`).
+#[allow(clippy::too_many_arguments)]
+pub async fn send_video_note(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    path: PathBuf,
+    duration_secs: u32,
+    width: u32,
+    height: u32,
+    round_message: bool,
+    caption: String,
+    reply_to: Option<i32>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+
+    state.toast(
+        if round_message {
+            "Sending video note…"
+        } else {
+            "Uploading video…"
+        },
+        false,
+    );
+
+    let uploaded = match state.client.upload_file(&path).await {
+        Ok(u) => u,
+        Err(err) => {
+            state.toast(format!("Video upload failed: {err}"), true);
+            return;
+        }
+    };
+
+    let (w, h) = if round_message {
+        let side = width.min(height).clamp(240, 640) as i32;
+        (side, side)
+    } else {
+        (width.max(320) as i32, height.max(240) as i32)
+    };
+
+    let video_media = grammers_client::media::InputVideo::new(uploaded)
+        .mime_type("video/mp4")
+        .round_message(round_message)
+        .supports_streaming(true)
+        .duration(std::time::Duration::from_secs(u64::from(
+            duration_secs.max(1),
+        )))
+        .size(w, h);
+
+    let effective_reply = reply_to.or(topic_id);
+    let input = InputMessage::new()
+        .text(if round_message { "" } else { caption.trim() })
+        .media(video_media)
+        .reply_to(effective_reply);
+
+    match state.client.send_message(peer_ref, input).await {
+        Ok(sent) => {
+            if let Some(m) = sent.media() {
+                state.media_index.write().await.insert((chat_id, sent.id()), m);
+            }
+            let mut cm = convert_message(&sent, chat_id, topic_id, &state.paths);
+            if let MediaKind::Video {
+                ref mut local_path,
+                round_message: ref mut rm,
+                ..
+            } = cm.media
+            {
+                *rm = round_message;
+                if local_path.is_none() && path.exists() {
+                    *local_path = Some(path);
+                }
+            }
+            let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+            state.events.send(BackendEvent::NewMessage {
+                chat_id,
+                message: cm.clone(),
+            });
+            media::download_message_thumb(state, chat_id, cm.id).await;
+        }
+        Err(err) => {
+            state.toast(format!("Failed to send video: {err}"), true);
         }
     }
 }

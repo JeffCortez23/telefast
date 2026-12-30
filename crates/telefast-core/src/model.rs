@@ -457,6 +457,8 @@ pub enum MediaKind {
         local_path: Option<PathBuf>,
         #[serde(default)]
         thumb_path: Option<PathBuf>,
+        #[serde(default)]
+        round_message: bool,
     },
     Audio {
         file_name: String,
@@ -465,6 +467,8 @@ pub enum MediaKind {
         duration_secs: u32,
         size_bytes: u64,
         local_path: Option<PathBuf>,
+        #[serde(default)]
+        is_voice: bool,
     },
     Document {
         file_name: String,
@@ -600,6 +604,34 @@ pub enum BackendCommand {
         path: PathBuf,
         caption: String,
         reply_to: Option<i32>,
+    },
+    SendVoiceNote {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        path: PathBuf,
+        duration_secs: u32,
+        reply_to: Option<i32>,
+    },
+    SendVideoNote {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        path: PathBuf,
+        duration_secs: u32,
+        width: u32,
+        height: u32,
+        round_message: bool,
+        caption: String,
+        reply_to: Option<i32>,
+    },
+    StartCall {
+        peer_id: i64,
+        video: bool,
+    },
+    DiscardCall {
+        call_id: i64,
+        access_hash: i64,
+        duration_secs: i32,
+        video: bool,
     },
     SendSticker {
         chat_id: i64,
@@ -796,6 +828,15 @@ pub enum BackendEvent {
     },
     ContactsLoaded(Vec<ContactItem>),
     CallHistoryLoaded(Vec<CallRecord>),
+    CallStateChanged {
+        call_id: i64,
+        access_hash: i64,
+        peer_id: i64,
+        peer_title: String,
+        video: bool,
+        phase: String,
+        detail: Option<String>,
+    },
     ChatCreated {
         chat_id: i64,
         title: String,

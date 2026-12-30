@@ -5,6 +5,7 @@ import '../../../data/repositories/telefast_repository.dart';
 import '../../core/liquid_glass.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/avatar_view.dart';
+import '../calls/views/call_screen.dart';
 import '../chats/views/chats_screen.dart';
 import '../chats/views/drawer_modals.dart';
 import '../conversation/views/conversation_screen.dart';
@@ -416,12 +417,40 @@ class _IosCallsTabState extends State<_IosCallsTab> {
                       ),
                     ],
                   ),
-                  trailing: Text(
-                    _formatDate(c.date),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: colors.secondaryText,
-                    ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _formatDate(c.date),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colors.secondaryText,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 34,
+                          minHeight: 34,
+                        ),
+                        icon: Icon(
+                          c.video
+                              ? CupertinoIcons.videocam_fill
+                              : CupertinoIcons.phone_fill,
+                          size: 19,
+                          color: theme.colorScheme.primary,
+                        ),
+                        onPressed: () => CallScreen.launch(
+                          context,
+                          repository: repo,
+                          peerId: c.peerId,
+                          peerTitle: c.peerTitle,
+                          video: c.video,
+                          avatarPath: dialog?.avatarPath,
+                        ),
+                      ),
+                    ],
                   ),
                   onTap: () {
                     repo.selectChat(c.peerId);
