@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../data/repositories/telefast_repository.dart';
 import '../../../../domain/models/telefast_models.dart';
 import '../../../core/emoji_catalog.dart';
+import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import 'chat_info_screen.dart';
@@ -485,21 +486,13 @@ class _ConversationScreenState extends State<ConversationScreen> {
                       ? CrossAxisAlignment.end
                       : CrossAxisAlignment.start,
                   children: [
-                    // 1. Floating Telegram iOS Quick Reactions Bar
-                    Container(
+                    // 1. Floating iOS 26 Liquid Glass Quick Reactions Bar
+                    LiquidGlassSurface(
+                      borderRadius: BorderRadius.circular(28),
+                      blurSigma: 26,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.iosCardBg,
-                        borderRadius: BorderRadius.circular(26),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.28),
-                            blurRadius: 18,
-                          ),
-                        ],
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -578,17 +571,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ),
                     const SizedBox(height: 10),
 
-                    // 3. Rounded iOS Action Menu Card
-                    Material(
-                      color: colors.iosCardBg,
-                      borderRadius: BorderRadius.circular(15),
-                      clipBehavior: Clip.antiAlias,
-                      elevation: 8,
-                      child: SizedBox(
-                        width: 240,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
+                    // 3. Floating iOS 26 Liquid Glass Action Menu Card
+                    LiquidGlassSurface(
+                      borderRadius: BorderRadius.circular(18),
+                      blurSigma: 28,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: SizedBox(
+                          width: 244,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
                             _IosContextAction(
                               label: 'Reply',
                               icon: CupertinoIcons.reply,
@@ -683,6 +676,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                           ],
                         ),
                       ),
+                    ),
                     ),
                   ],
                 ),
@@ -796,167 +790,13 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             ? '${dialog.membersCount} members'
                             : 'last seen recently';
 
+        final topInset = MediaQuery.of(context).padding.top;
+        final glass = neko.transparentBars;
+        final hasPinned = pinned != null && widget.topicId == null;
+        final listTopPadding = topInset + 64 + (hasPinned ? 48 : 0);
+
         return Scaffold(
           backgroundColor: colors.chatBackground,
-          appBar: PreferredSize(
-            preferredSize: const Size.fromHeight(50),
-            child: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(
-                  sigmaX: neko.transparentBars ? 22 : 0,
-                  sigmaY: neko.transparentBars ? 22 : 0,
-                ),
-                child: AppBar(
-                  toolbarHeight: 50,
-                  backgroundColor: neko.transparentBars
-                      ? colors.iosBarBg
-                      : theme.colorScheme.surface,
-                  leadingWidth: _selectMode ? 80 : 78,
-                  leading: _selectMode
-                      ? TextButton(
-                          onPressed: () {
-                            setState(() {
-                              _selectMode = false;
-                              _selectedMessageIds.clear();
-                            });
-                          },
-                          child: Text(
-                            'Cancel',
-                            style: TextStyle(
-                              color: theme.colorScheme.primary,
-                              fontSize: 15.5,
-                            ),
-                          ),
-                        )
-                      : InkWell(
-                          onTap: () => Navigator.of(context).pop(),
-                          child: Row(
-                            children: [
-                              const SizedBox(width: 6),
-                              Icon(
-                                CupertinoIcons.back,
-                                color: theme.colorScheme.primary,
-                                size: 24,
-                              ),
-                              if (totalUnread > 0)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.primary,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    totalUnread > 99 ? '99+' : '$totalUnread',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: theme.colorScheme.onPrimary,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                  title: _inChatSearching
-                      ? Container(
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: colors.iosSearchFill,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: TextField(
-                            controller: _inChatSearchController,
-                            autofocus: true,
-                            onChanged: (v) => setState(() => _inChatQuery = v),
-                            style: const TextStyle(fontSize: 14.5),
-                            decoration: InputDecoration(
-                              hintText: 'Search in chat...',
-                              hintStyle: TextStyle(
-                                color: colors.secondaryText,
-                                fontSize: 14,
-                              ),
-                              prefixIcon: Icon(
-                                CupertinoIcons.search,
-                                size: 16,
-                                color: colors.secondaryText,
-                              ),
-                              prefixIconConstraints:
-                                  const BoxConstraints(minWidth: 32),
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding:
-                                  const EdgeInsets.symmetric(vertical: 7),
-                            ),
-                          ),
-                        )
-                      : InkWell(
-                          onTap: _openChatInfo,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                _selectMode
-                                    ? '${_selectedMessageIds.length} Selected'
-                                    : headerTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              if (!_selectMode && subtitle.isNotEmpty)
-                                Text(
-                                  subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: dialog?.online == true
-                                        ? theme.colorScheme.primary
-                                        : colors.secondaryText,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                  actions: [
-                    if (_inChatSearching)
-                      TextButton(
-                        onPressed: () {
-                          _inChatSearchController.clear();
-                          setState(() {
-                            _inChatSearching = false;
-                            _inChatQuery = '';
-                          });
-                        },
-                        child: Text(
-                          'Done',
-                          style: TextStyle(color: theme.colorScheme.primary),
-                        ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: GestureDetector(
-                          onTap: _openChatInfo,
-                          child: AvatarView(
-                            peerId: widget.chatId,
-                            title: dialog?.title ?? 'Chat',
-                            avatarPath: dialog?.avatarPath,
-                            radius: 18,
-                            online: dialog?.online ?? false,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
           body: Stack(
             children: [
               if (settings.showWallpaper)
@@ -967,251 +807,462 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ),
                   ),
                 ),
-              Column(
-                children: [
-                  if (pinned != null && widget.topicId == null)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.iosBarBg,
-                        border: Border(
-                          bottom: BorderSide(
-                            color: colors.subtleBorder.withValues(alpha: 0.7),
-                            width: 0.5,
-                          ),
-                        ),
-                      ),
-                      child: Row(
+
+              // Full-bleed messages list scrolling directly behind floating Liquid Glass top & bottom capsules
+              Positioned.fill(
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Stack(
                         children: [
-                          Container(
-                            width: 2.5,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary,
-                              borderRadius: BorderRadius.circular(2),
+                          messages.isEmpty
+                              ? Center(
+                                  child: _inChatSearching
+                                      ? Text(
+                                          'No matching messages',
+                                          style: TextStyle(
+                                            color: colors.secondaryText,
+                                          ),
+                                        )
+                                      : const CupertinoActivityIndicator(
+                                          radius: 13,
+                                        ),
+                                )
+                              : ListView.builder(
+                                  controller: _scrollController,
+                                  reverse: true,
+                                  padding: EdgeInsets.fromLTRB(
+                                    8,
+                                    listTopPadding,
+                                    8,
+                                    14,
+                                  ),
+                                  itemCount: messages.length,
+                                  itemBuilder: (context, revIndex) {
+                                    final idx = messages.length - 1 - revIndex;
+                                    final msg = messages[idx];
+                                    final prevMsg =
+                                        idx > 0 ? messages[idx - 1] : null;
+                                    final nextMsg = idx + 1 < messages.length
+                                        ? messages[idx + 1]
+                                        : null;
+                                    final needsDateHeader = prevMsg == null ||
+                                        !_sameCalendarDay(
+                                          prevMsg.date,
+                                          msg.date,
+                                        );
+                                    final isLastInGroup = nextMsg == null ||
+                                        nextMsg.isService ||
+                                        nextMsg.outgoing != msg.outgoing ||
+                                        nextMsg.senderId != msg.senderId ||
+                                        !_sameCalendarDay(
+                                          msg.date,
+                                          nextMsg.date,
+                                        );
+
+                                    final isSelected =
+                                        _selectedMessageIds.contains(msg.id);
+
+                                    if (!msg.isService && !msg.media.isNone) {
+                                      repo.requestMediaPreviewIfNeeded(
+                                        widget.chatId,
+                                        msg.id,
+                                        msg.media,
+                                      );
+                                    }
+
+                                    Widget rowWidget = msg.isService
+                                        ? _ServicePill(
+                                            text: msg.text,
+                                            colors: colors,
+                                            glassEnabled: glass,
+                                          )
+                                        : _IosMessageRow(
+                                            message: msg,
+                                            showSender: !msg.outgoing &&
+                                                dialog?.peerKind !=
+                                                    PeerKind.user &&
+                                                msg.senderName.isNotEmpty &&
+                                                (prevMsg == null ||
+                                                    prevMsg.senderId !=
+                                                        msg.senderId ||
+                                                    prevMsg.isService ||
+                                                    needsDateHeader),
+                                            showTail: isLastInGroup &&
+                                                !neko.disableBubbleTails,
+                                            selectMode: _selectMode,
+                                            selected: isSelected,
+                                            timeText: _formatClock(
+                                              msg.date,
+                                              settings.use24hTime,
+                                              neko.showSecondsInTime,
+                                            ),
+                                            fontSize: settings.messageFontSize,
+                                            cornerRadius:
+                                                settings.bubbleCornerRadius,
+                                            allowJumbo: settings.largeEmoji,
+                                            colors: colors,
+                                            onTap: _selectMode
+                                                ? () {
+                                                    setState(() {
+                                                      if (!_selectedMessageIds
+                                                          .add(msg.id)) {
+                                                        _selectedMessageIds
+                                                            .remove(msg.id);
+                                                      }
+                                                    });
+                                                  }
+                                                : null,
+                                            onLongPress: () =>
+                                                _showIosContextMenu(msg),
+                                            onDoubleTap: () =>
+                                                _handleNekoDoubleTap(msg),
+                                            onTapPhoto: (p) =>
+                                                _openLightbox(p, msg.text),
+                                            onDownloadMedia: () => repo
+                                                .downloadMedia(
+                                                  widget.chatId,
+                                                  msg.id,
+                                                ),
+                                          );
+
+                                    if (!msg.isService &&
+                                        !_selectMode &&
+                                        neko.swipeToReply) {
+                                      rowWidget = Dismissible(
+                                        key: ValueKey('msg-swipe-${msg.id}'),
+                                        direction: DismissDirection.endToStart,
+                                        background: const SizedBox.shrink(),
+                                        secondaryBackground: Align(
+                                          alignment: Alignment.centerRight,
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(
+                                              right: 18,
+                                            ),
+                                            child: LiquidGlassSurface(
+                                              enabled: glass,
+                                              borderRadius:
+                                                  BorderRadius.circular(18),
+                                              padding: const EdgeInsets.all(8),
+                                              child: const Icon(
+                                                CupertinoIcons.reply,
+                                                size: 16,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        confirmDismiss: (_) async {
+                                          HapticFeedback.selectionClick();
+                                          setState(() {
+                                            _editingMessage = null;
+                                            _replyingTo = msg;
+                                          });
+                                          _composerFocus.requestFocus();
+                                          return false;
+                                        },
+                                        child: rowWidget,
+                                      );
+                                    }
+
+                                    if (!needsDateHeader) return rowWidget;
+                                    return Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _ServicePill(
+                                          text: _formatDatePill(msg.date),
+                                          colors: colors,
+                                          glassEnabled: glass,
+                                        ),
+                                        rowWidget,
+                                      ],
+                                    );
+                                  },
+                                ),
+                          if (_showScrollToBottom)
+                            Positioned(
+                              right: 14,
+                              bottom: 12,
+                              child: LiquidGlassButton(
+                                enabled: glass,
+                                height: 42,
+                                minWidth: 42,
+                                padding: EdgeInsets.zero,
+                                onTap: _scrollToBottom,
+                                child: const Icon(
+                                  CupertinoIcons.chevron_down,
+                                  size: 20,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Pinned Message',
+                        ],
+                      ),
+                    ),
+                    if (_selectMode)
+                      _buildMultiSelectBar(theme, colors, allMessages)
+                    else
+                      _buildIosComposer(theme, colors, glass),
+                    if (_showPicker && !_selectMode)
+                      EmojiStickerPicker(
+                        repository: repo,
+                        onEmojiSelected: _insertEmoji,
+                        onStickerSelected: _handleStickerSend,
+                      ),
+                  ],
+                ),
+              ),
+
+              // Floating iOS 26 Liquid Glass Header + Pinned Banner
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            if (_selectMode)
+                              LiquidGlassButton(
+                                enabled: glass,
+                                height: 42,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                onTap: () {
+                                  setState(() {
+                                    _selectMode = false;
+                                    _selectedMessageIds.clear();
+                                  });
+                                },
+                                child: Text(
+                                  'Cancel',
                                   style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
                                     color: theme.colorScheme.primary,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                Text(
-                                  pinned.text.isNotEmpty
-                                      ? pinned.text.replaceAll('\n', ' ')
-                                      : '[${pinned.media.kind}]',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                              )
+                            else
+                              LiquidGlassButton(
+                                enabled: glass,
+                                height: 42,
+                                minWidth: 42,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: totalUnread > 0 ? 11 : 0,
+                                ),
+                                onTap: () => Navigator.of(context).pop(),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.back,
+                                      color: theme.colorScheme.primary,
+                                      size: 21,
+                                    ),
+                                    if (totalUnread > 0) ...[
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        totalUnread > 99
+                                            ? '99+'
+                                            : '$totalUnread',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _inChatSearching
+                                  ? LiquidGlassSurface(
+                                      enabled: glass,
+                                      borderRadius: BorderRadius.circular(21),
+                                      blurSigma: 24,
+                                      child: SizedBox(
+                                        height: 42,
+                                        child: TextField(
+                                          controller: _inChatSearchController,
+                                          autofocus: true,
+                                          onChanged: (v) =>
+                                              setState(() => _inChatQuery = v),
+                                          style: const TextStyle(fontSize: 14.5),
+                                          decoration: InputDecoration(
+                                            hintText: 'Search in chat...',
+                                            hintStyle: TextStyle(
+                                              color: colors.secondaryText,
+                                              fontSize: 14,
+                                            ),
+                                            prefixIcon: Icon(
+                                              CupertinoIcons.search,
+                                              size: 16,
+                                              color: colors.secondaryText,
+                                            ),
+                                            prefixIconConstraints:
+                                                const BoxConstraints(
+                                              minWidth: 34,
+                                            ),
+                                            border: InputBorder.none,
+                                            isDense: true,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                              vertical: 11,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : Center(
+                                      child: LiquidGlassButton(
+                                        enabled: glass,
+                                        height: 42,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 4,
+                                        ),
+                                        onTap: _openChatInfo,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              _selectMode
+                                                  ? '${_selectedMessageIds.length} Selected'
+                                                  : headerTitle,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w700,
+                                                height: 1.15,
+                                              ),
+                                            ),
+                                            if (!_selectMode &&
+                                                subtitle.isNotEmpty)
+                                              Text(
+                                                subtitle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  height: 1.15,
+                                                  color: dialog?.online == true
+                                                      ? theme
+                                                          .colorScheme.primary
+                                                      : colors.secondaryText,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (_inChatSearching)
+                              LiquidGlassButton(
+                                enabled: glass,
+                                height: 42,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                onTap: () {
+                                  _inChatSearchController.clear();
+                                  setState(() {
+                                    _inChatSearching = false;
+                                    _inChatQuery = '';
+                                  });
+                                },
+                                child: Text(
+                                  'Done',
                                   style: TextStyle(
-                                    fontSize: 13,
-                                    color: colors.secondaryText,
+                                    color: theme.colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              )
+                            else
+                              LiquidGlassButton(
+                                enabled: glass,
+                                height: 42,
+                                minWidth: 42,
+                                padding: const EdgeInsets.all(2),
+                                onTap: _openChatInfo,
+                                child: AvatarView(
+                                  peerId: widget.chatId,
+                                  title: dialog?.title ?? 'Chat',
+                                  avatarPath: dialog?.avatarPath,
+                                  radius: 18,
+                                  online: dialog?.online ?? false,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (hasPinned) ...[
+                          const SizedBox(height: 8),
+                          LiquidGlassSurface(
+                            enabled: glass,
+                            borderRadius: BorderRadius.circular(18),
+                            blurSigma: 24,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 2.5,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primary,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Pinned Message',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      ),
+                                      Text(
+                                        pinned.text.isNotEmpty
+                                            ? pinned.text.replaceAll('\n', ' ')
+                                            : '[${pinned.media.kind}]',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: colors.secondaryText,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        messages.isEmpty
-                            ? Center(
-                                child: Text(
-                                  _inChatSearching
-                                      ? 'No matching messages'
-                                      : 'Loading messages...',
-                                  style: TextStyle(color: colors.secondaryText),
-                                ),
-                              )
-                            : ListView.builder(
-                                controller: _scrollController,
-                                reverse: true,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 12,
-                                ),
-                                itemCount: messages.length,
-                                itemBuilder: (context, revIndex) {
-                                  final idx = messages.length - 1 - revIndex;
-                                  final msg = messages[idx];
-                                  final prevMsg =
-                                      idx > 0 ? messages[idx - 1] : null;
-                                  final nextMsg = idx + 1 < messages.length
-                                      ? messages[idx + 1]
-                                      : null;
-                                  final needsDateHeader = prevMsg == null ||
-                                      !_sameCalendarDay(prevMsg.date, msg.date);
-                                  final isLastInGroup = nextMsg == null ||
-                                      nextMsg.isService ||
-                                      nextMsg.outgoing != msg.outgoing ||
-                                      nextMsg.senderId != msg.senderId ||
-                                      !_sameCalendarDay(msg.date, nextMsg.date);
-
-                                  final isSelected =
-                                      _selectedMessageIds.contains(msg.id);
-
-                                  if (!msg.isService && !msg.media.isNone) {
-                                    repo.requestMediaPreviewIfNeeded(
-                                      widget.chatId,
-                                      msg.id,
-                                      msg.media,
-                                    );
-                                  }
-
-                                  Widget rowWidget = msg.isService
-                                      ? _ServicePill(
-                                          text: msg.text,
-                                          colors: colors,
-                                        )
-                                      : _IosMessageRow(
-                                          message: msg,
-                                          showSender: !msg.outgoing &&
-                                              dialog?.peerKind != PeerKind.user &&
-                                              msg.senderName.isNotEmpty &&
-                                              (prevMsg == null ||
-                                                  prevMsg.senderId !=
-                                                      msg.senderId ||
-                                                  prevMsg.isService ||
-                                                  needsDateHeader),
-                                          showTail: isLastInGroup &&
-                                              !neko.disableBubbleTails,
-                                          selectMode: _selectMode,
-                                          selected: isSelected,
-                                          timeText: _formatClock(
-                                            msg.date,
-                                            settings.use24hTime,
-                                            neko.showSecondsInTime,
-                                          ),
-                                          fontSize: settings.messageFontSize,
-                                          cornerRadius:
-                                              settings.bubbleCornerRadius,
-                                          allowJumbo: settings.largeEmoji,
-                                          colors: colors,
-                                          onTap: _selectMode
-                                              ? () {
-                                                  setState(() {
-                                                    if (!_selectedMessageIds
-                                                        .add(msg.id)) {
-                                                      _selectedMessageIds
-                                                          .remove(msg.id);
-                                                    }
-                                                  });
-                                                }
-                                              : null,
-                                          onLongPress: () =>
-                                              _showIosContextMenu(msg),
-                                          onDoubleTap: () =>
-                                              _handleNekoDoubleTap(msg),
-                                          onTapPhoto: (p) =>
-                                              _openLightbox(p, msg.text),
-                                          onDownloadMedia: () => repo
-                                              .downloadMedia(widget.chatId, msg.id),
-                                        );
-
-                                  if (!msg.isService &&
-                                      !_selectMode &&
-                                      neko.swipeToReply) {
-                                    rowWidget = Dismissible(
-                                      key: ValueKey('msg-swipe-${msg.id}'),
-                                      direction: DismissDirection.endToStart,
-                                      background: const SizedBox.shrink(),
-                                      secondaryBackground: Align(
-                                        alignment: Alignment.centerRight,
-                                        child: Padding(
-                                          padding:
-                                              const EdgeInsets.only(right: 18),
-                                          child: CircleAvatar(
-                                            radius: 16,
-                                            backgroundColor: colors.servicePillBg,
-                                            child: const Icon(
-                                              CupertinoIcons.reply,
-                                              size: 16,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      confirmDismiss: (_) async {
-                                        HapticFeedback.selectionClick();
-                                        setState(() {
-                                          _editingMessage = null;
-                                          _replyingTo = msg;
-                                        });
-                                        _composerFocus.requestFocus();
-                                        return false;
-                                      },
-                                      child: rowWidget,
-                                    );
-                                  }
-
-                                  if (!needsDateHeader) return rowWidget;
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _ServicePill(
-                                        text: _formatDatePill(msg.date),
-                                        colors: colors,
-                                      ),
-                                      rowWidget,
-                                    ],
-                                  );
-                                },
-                              ),
-                        if (_showScrollToBottom)
-                          Positioned(
-                            right: 14,
-                            bottom: 14,
-                            child: ClipOval(
-                              child: BackdropFilter(
-                                filter:
-                                    ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                                child: Material(
-                                  color: colors.iosBarBg,
-                                  shape: CircleBorder(
-                                    side: BorderSide(
-                                      color: colors.subtleBorder,
-                                      width: 0.6,
-                                    ),
-                                  ),
-                                  child: IconButton(
-                                    icon: const Icon(
-                                      CupertinoIcons.chevron_down,
-                                      size: 20,
-                                    ),
-                                    onPressed: _scrollToBottom,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
                       ],
                     ),
                   ),
-                  if (_selectMode)
-                    _buildMultiSelectBar(theme, colors, allMessages)
-                  else
-                    _buildIosComposer(theme, colors, neko.transparentBars),
-                  if (_showPicker && !_selectMode)
-                    EmojiStickerPicker(
-                      repository: repo,
-                      onEmojiSelected: _insertEmoji,
-                      onStickerSelected: _handleStickerSend,
-                    ),
-                ],
+                ),
               ),
             ],
           ),
@@ -1291,128 +1342,127 @@ class _ConversationScreenState extends State<ConversationScreen> {
     bool transparentBars,
   ) {
     final hasText = _composerController.text.trim().isNotEmpty;
-    final bar = SafeArea(
+    return SafeArea(
       top: false,
       bottom: !_showPicker,
-      child: Container(
-        decoration: BoxDecoration(
-          color: transparentBars ? colors.iosBarBg : theme.colorScheme.surface,
-          border: Border(
-            top: BorderSide(
-              color: colors.subtleBorder.withValues(alpha: 0.7),
-              width: 0.5,
-            ),
-          ),
-        ),
-        padding: const EdgeInsets.fromLTRB(6, 6, 8, 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (_keywordSuggestions.isNotEmpty)
-              SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  itemCount: _keywordSuggestions.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 6),
-                  itemBuilder: (_, i) {
-                    final (emoji, kw) = _keywordSuggestions[i];
-                    return ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text('$emoji :$kw'),
-                      onPressed: () => _applyKeywordSuggestion(emoji),
-                    );
-                  },
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    itemCount: _keywordSuggestions.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (_, i) {
+                      final (emoji, kw) = _keywordSuggestions[i];
+                      return LiquidGlassButton(
+                        enabled: transparentBars,
+                        height: 32,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        onTap: () => _applyKeywordSuggestion(emoji),
+                        child: Text(
+                          '$emoji :$kw',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             if (_replyingTo != null || _editingMessage != null)
-              Container(
-                margin: const EdgeInsets.fromLTRB(6, 0, 4, 6),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      _editingMessage != null
-                          ? CupertinoIcons.pencil
-                          : CupertinoIcons.reply,
-                      size: 16,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _editingMessage != null
-                                ? 'Editing message'
-                                : 'Reply to ${_replyingTo!.senderName.isEmpty ? "message" : _replyingTo!.senderName}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: theme.colorScheme.primary,
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: LiquidGlassSurface(
+                  enabled: transparentBars,
+                  borderRadius: BorderRadius.circular(18),
+                  blurSigma: 24,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _editingMessage != null
+                            ? CupertinoIcons.pencil
+                            : CupertinoIcons.reply,
+                        size: 16,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _editingMessage != null
+                                  ? 'Editing message'
+                                  : 'Reply to ${_replyingTo!.senderName.isEmpty ? "message" : _replyingTo!.senderName}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: theme.colorScheme.primary,
+                              ),
                             ),
-                          ),
-                          Text(
-                            (_editingMessage ?? _replyingTo)!.text.isNotEmpty
-                                ? (_editingMessage ?? _replyingTo)!.text
-                                : '[${(_editingMessage ?? _replyingTo)!.media.kind}]',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                        ],
+                            Text(
+                              (_editingMessage ?? _replyingTo)!.text.isNotEmpty
+                                  ? (_editingMessage ?? _replyingTo)!.text
+                                  : '[${(_editingMessage ?? _replyingTo)!.media.kind}]',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          _replyingTo = null;
-                          if (_editingMessage != null) {
-                            _editingMessage = null;
-                            _composerController.clear();
-                          }
-                        });
-                      },
-                      child: Icon(
-                        CupertinoIcons.clear_circled_solid,
-                        size: 18,
-                        color: colors.secondaryText,
+                      GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _replyingTo = null;
+                            if (_editingMessage != null) {
+                              _editingMessage = null;
+                              _composerController.clear();
+                            }
+                          });
+                        },
+                        child: Icon(
+                          CupertinoIcons.clear_circled_solid,
+                          size: 18,
+                          color: colors.secondaryText,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                IconButton(
-                  tooltip: 'Attach file or photo',
-                  padding: const EdgeInsets.all(6),
-                  constraints: const BoxConstraints(),
-                  icon: Icon(
+                LiquidGlassButton(
+                  enabled: transparentBars,
+                  height: 42,
+                  minWidth: 42,
+                  padding: EdgeInsets.zero,
+                  onTap: _pickAndSendAttachment,
+                  child: Icon(
                     CupertinoIcons.paperclip,
                     color: colors.secondaryText,
-                    size: 24,
+                    size: 21,
                   ),
-                  onPressed: _pickAndSendAttachment,
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: colors.iosSearchFill,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: colors.subtleBorder.withValues(alpha: 0.7),
-                        width: 0.6,
-                      ),
-                    ),
+                  child: LiquidGlassSurface(
+                    enabled: transparentBars,
+                    borderRadius: BorderRadius.circular(22),
+                    blurSigma: 26,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
@@ -1438,10 +1488,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
                               ),
                               isDense: true,
                               contentPadding: const EdgeInsets.fromLTRB(
-                                14,
-                                9,
+                                15,
+                                10,
                                 4,
-                                9,
+                                10,
                               ),
                               border: InputBorder.none,
                             ),
@@ -1450,13 +1500,13 @@ class _ConversationScreenState extends State<ConversationScreen> {
                         ),
                         IconButton(
                           tooltip: 'Emoji & Stickers',
-                          padding: const EdgeInsets.all(7),
+                          padding: const EdgeInsets.all(8),
                           constraints: const BoxConstraints(),
                           icon: Icon(
                             _showPicker
                                 ? CupertinoIcons.keyboard
                                 : CupertinoIcons.smiley,
-                            size: 22,
+                            size: 21,
                             color: _showPicker
                                 ? theme.colorScheme.primary
                                 : colors.secondaryText,
@@ -1475,49 +1525,37 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                GestureDetector(
+                const SizedBox(width: 8),
+                LiquidGlassButton(
+                  enabled: transparentBars,
+                  height: 42,
+                  minWidth: 42,
+                  padding: EdgeInsets.zero,
+                  tintColor: hasText
+                      ? theme.colorScheme.primary.withValues(alpha: 0.90)
+                      : null,
                   onTap: hasText
                       ? _send
                       : () {
                           _composerFocus.unfocus();
                           setState(() => _showPicker = !_showPicker);
                         },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 140),
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: hasText
-                          ? theme.colorScheme.primary
-                          : colors.iosSearchFill,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      _editingMessage != null
-                          ? CupertinoIcons.checkmark_alt
-                          : (hasText
-                              ? CupertinoIcons.arrow_up
-                              : CupertinoIcons.sparkles),
-                      color: hasText
-                          ? theme.colorScheme.onPrimary
-                          : colors.secondaryText,
-                      size: 20,
-                    ),
+                  child: Icon(
+                    _editingMessage != null
+                        ? CupertinoIcons.checkmark_alt
+                        : (hasText
+                            ? CupertinoIcons.arrow_up
+                            : CupertinoIcons.sparkles),
+                    color: hasText
+                        ? theme.colorScheme.onPrimary
+                        : colors.secondaryText,
+                    size: 20,
                   ),
                 ),
               ],
             ),
           ],
         ),
-      ),
-    );
-
-    if (!transparentBars) return bar;
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: bar,
       ),
     );
   }
@@ -1578,28 +1616,34 @@ class _IosContextAction extends StatelessWidget {
 }
 
 class _ServicePill extends StatelessWidget {
-  const _ServicePill({required this.text, required this.colors});
+  const _ServicePill({
+    required this.text,
+    required this.colors,
+    this.glassEnabled = true,
+  });
 
   final String text;
   final TeleFastColors colors;
+  final bool glassEnabled;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Center(
-        child: Container(
+        child: LiquidGlassSurface(
+          enabled: glassEnabled,
+          borderRadius: BorderRadius.circular(14),
+          blurSigma: 18,
+          elevated: false,
+          tintColor: colors.servicePillBg,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            color: colors.servicePillBg,
-            borderRadius: BorderRadius.circular(14),
-          ),
           child: Text(
             text,
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontSize: 12,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
               color: Colors.white,
             ),
           ),

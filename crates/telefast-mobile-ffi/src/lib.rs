@@ -102,7 +102,7 @@ fn init_inner(
     let cfg = AppConfig::from_mobile_or_build(api_id, api_hash.as_deref())?;
 
     let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(4)
         .enable_all()
         .build()
         .context("Failed to start Tokio runtime")?;

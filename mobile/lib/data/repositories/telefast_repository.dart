@@ -24,7 +24,7 @@ class TeleFastRepository extends ChangeNotifier {
   String? _bootError;
   String? get bootError => _bootError;
 
-  String _coreVersion = '0.2.1';
+  String _coreVersion = '0.3.0';
   String get coreVersion => _coreVersion;
 
   AuthState _authState = const AuthConnecting();
@@ -260,7 +260,12 @@ class TeleFastRepository extends ChangeNotifier {
       'auto_download': _settings.autoDownloadMedia,
     });
     if (_settings.autoMarkRead) {
-      _safeSend('MarkAsRead', {'chat_id': chatId});
+      // Delay MarkAsRead slightly so it never races ahead of messages.getHistory on the MTProto socket.
+      Future<void>.delayed(const Duration(milliseconds: 500), () {
+        if (_activeChatId == chatId) {
+          _safeSend('MarkAsRead', {'chat_id': chatId});
+        }
+      });
     }
     notifyListeners();
   }
@@ -272,7 +277,6 @@ class TeleFastRepository extends ChangeNotifier {
   void clearActiveChat() {
     _activeChatId = null;
     _safeSend('ClearActiveChat');
-    notifyListeners();
   }
 
   void loadMoreMessages(int chatId, {int? topicId}) {
@@ -528,6 +532,12 @@ class TeleFastRepository extends ChangeNotifier {
   }
 
   // --- Backend Event Handling ---
+
+  /// Allows widget tests and screenshot generators to drive repository state
+  /// directly through the real Rust event pipeline without loading native FFI.
+  @visibleForTesting
+  void debugHandleBackendEvent(Map<String, dynamic> raw) =>
+      _handleBackendEvent(raw);
 
   void _handleBackendEvent(Map<String, dynamic> raw) {
     final type = raw['type'] as String? ?? '';

@@ -51,14 +51,9 @@ pub async fn select_chat(
         return;
     };
 
-    // 2. Load pinned message for top conversation banner.
-    let st_pin = Arc::clone(&state);
-    tokio::spawn(async move {
-        load_pinned_message(st_pin, chat_id, peer_ref).await;
-    });
-
-    // 3. Fetch fresh messages from MTProto.
-    let fetched = fetch_messages_page(&state, chat_id, peer_ref, topic_id, 0, 50).await;
+    // 2. Fetch fresh messages FIRST (no competing pinned-message RPC ahead of GetHistory!)
+    //    using a fast 35-message page, then emit immediately BEFORE writing SQLite.
+    let fetched = fetch_messages_page(&state, chat_id, peer_ref, topic_id, 0, 35).await;
     match fetched {
         Ok((msgs, media_entries, has_more)) => {
             if !media_entries.is_empty() {
@@ -67,7 +62,7 @@ pub async fn select_chat(
                     idx.insert(key, m);
                 }
             }
-            let _ = state.archive.upsert_messages(&msgs).await;
+            // Emit to UI IMMEDIATELY before touching SQLite write lock!
             state.events.send(BackendEvent::MessagesLoaded {
                 chat_id,
                 topic_id,
@@ -75,6 +70,16 @@ pub async fn select_chat(
                 prepend: false,
                 from_cache: false,
                 has_more,
+            });
+            let arch = Arc::clone(&state.archive);
+            let msgs_for_db = msgs.clone();
+            tokio::spawn(async move {
+                let _ = arch.upsert_messages(&msgs_for_db).await;
+            });
+            // Load pinned banner AFTER main history has already rendered!
+            let st_pin = Arc::clone(&state);
+            tokio::spawn(async move {
+                load_pinned_message(st_pin, chat_id, peer_ref).await;
             });
             if auto_download {
                 trigger_preview_predownloads(&state, &msgs);
@@ -105,7 +110,6 @@ pub async fn load_more_messages(
                     idx.insert(key, m);
                 }
             }
-            let _ = state.archive.upsert_messages(&msgs).await;
             state.events.send(BackendEvent::MessagesLoaded {
                 chat_id,
                 topic_id,
@@ -113,6 +117,11 @@ pub async fn load_more_messages(
                 prepend: true,
                 from_cache: false,
                 has_more,
+            });
+            let arch = Arc::clone(&state.archive);
+            let msgs_for_db = msgs.clone();
+            tokio::spawn(async move {
+                let _ = arch.upsert_messages(&msgs_for_db).await;
             });
             if auto_download {
                 trigger_preview_predownloads(&state, &msgs);

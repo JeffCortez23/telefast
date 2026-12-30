@@ -30,6 +30,7 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
         let mut last_emitted = 0usize;
         let mut saved_30 = false;
         let mut saved_80 = false;
+        let mut early_prefetched = false;
 
         let mut iter = state.client.iter_dialogs();
         loop {
@@ -37,9 +38,10 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
                 Ok(Some(dialog)) => {
                     let (summary, peer_ref, peer_obj) = convert_dialog(&dialog, &state.paths);
                     if seen_ids.insert(summary.peer_id) {
-                        // Spawn avatar downloads immediately as the first 120 dialogs stream in
-                        // so profile pictures appear within a fraction of a second!
-                        if avatars_spawned < 120 && summary.avatar_path.is_none() {
+                        // Spawn avatar downloads only for the top 24 dialogs during startup
+                        // (viewport on-demand `FetchAvatar` handles any scrolled row) so
+                        // `messages.getHistory` never competes with a burst of 120 downloads.
+                        if avatars_spawned < 24 && summary.avatar_path.is_none() {
                             avatars_spawned += 1;
                             let st_av = Arc::clone(&state);
                             let pid = summary.peer_id;
@@ -65,6 +67,28 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
                             dialogs: all_dialogs.clone(),
                             complete: false,
                         });
+                        // Prefetch top 8 recent chats early (right after the first 20 dialogs arrive)
+                        // so opening any recent chat paints from SQLite WAL in <1ms immediately.
+                        if !early_prefetched && count >= 20 {
+                            early_prefetched = true;
+                            let prefetch_ids: Vec<i64> = all_dialogs
+                                .iter()
+                                .filter(|d| !d.archived && !d.is_forum)
+                                .take(8)
+                                .map(|d| d.peer_id)
+                                .collect();
+                            let st_pre = Arc::clone(&state);
+                            tokio::spawn(async move {
+                                for chat_id in prefetch_ids {
+                                    // Yield immediately if user is actively opening a chat
+                                    if st_pre.active_chat_id.load(Ordering::Relaxed) != 0 {
+                                        tokio::time::sleep(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                    messages::prefetch_chat_messages(&st_pre, chat_id).await;
+                                }
+                            });
+                        }
                     }
 
                     if !saved_30 && count >= 30 {
@@ -115,19 +139,21 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
             media::spawn_load_stickers(Arc::clone(&state));
         }
 
-        // Background prefetch of the top 8 non-archived chats into SQLite for <1ms switching.
-        let prefetch_ids: Vec<i64> = all_dialogs
-            .iter()
-            .filter(|d| !d.archived && !d.is_forum)
-            .take(8)
-            .map(|d| d.peer_id)
-            .collect();
-        let st_pre = Arc::clone(&state);
-        tokio::spawn(async move {
-            for chat_id in prefetch_ids {
-                messages::prefetch_chat_messages(&st_pre, chat_id).await;
-            }
-        });
+        // Fallback prefetch if account had fewer than 20 dialogs.
+        if !early_prefetched {
+            let prefetch_ids: Vec<i64> = all_dialogs
+                .iter()
+                .filter(|d| !d.archived && !d.is_forum)
+                .take(8)
+                .map(|d| d.peer_id)
+                .collect();
+            let st_pre = Arc::clone(&state);
+            tokio::spawn(async move {
+                for chat_id in prefetch_ids {
+                    messages::prefetch_chat_messages(&st_pre, chat_id).await;
+                }
+            });
+        }
     });
 }
 

@@ -17,6 +17,9 @@ const ARCHIVE_SCHEMA_VERSION: i64 = 2;
 pub struct Archive {
     _db: Database,
     conn: Mutex<Connection>,
+    /// Dedicated SQLite WAL reader connection so `<1ms` chat switching (`load_messages`)
+    /// never blocks behind background `upsert_dialogs` / `upsert_messages` write transactions.
+    read_conn: Mutex<Connection>,
 }
 
 impl Archive {
@@ -126,9 +129,16 @@ impl Archive {
             .await?;
         }
 
+        let read_conn = db
+            .connect()
+            .context("Failed to open reader connection to archive database")?;
+        let _ = read_conn.execute("PRAGMA temp_store = MEMORY;", ()).await;
+        let _ = read_conn.execute("PRAGMA busy_timeout = 5000;", ()).await;
+
         Ok(Self {
             _db: db,
             conn: Mutex::new(conn),
+            read_conn: Mutex::new(read_conn),
         })
     }
 
@@ -145,7 +155,7 @@ impl Archive {
 
     /// Read cached account, dialogs, folders, and settings for instant startup.
     pub async fn load_warm_boot(&self) -> Result<WarmBootData> {
-        let conn = self.conn.lock().await;
+        let conn = self.read_conn.lock().await;
 
         let settings = load_kv_locked::<UserSettings>(&conn, KEY_SETTINGS)
             .await
@@ -240,7 +250,7 @@ impl Archive {
         topic_id: Option<i32>,
         limit: usize,
     ) -> Result<Vec<ChatMessage>> {
-        let conn = self.conn.lock().await;
+        let conn = self.read_conn.lock().await;
         let mut rows = if let Some(tid) = topic_id {
             conn.query(
                 "SELECT json FROM messages

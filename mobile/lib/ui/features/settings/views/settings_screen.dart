@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../data/repositories/telefast_repository.dart';
 import '../../../../domain/models/telefast_models.dart';
 import '../../../core/emoji_catalog.dart';
+import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../chats/views/drawer_modals.dart';
@@ -39,30 +40,21 @@ class SettingsScreen extends StatelessWidget {
             '@${acc.username}',
         ].join(' · ');
 
+        final glassEnabled = repository.neko.transparentBars;
+        final topInset = MediaQuery.of(context).padding.top;
+
         return Scaffold(
           backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(
-            automaticallyImplyLeading: !embeddedInTab,
-            title: const Text(
-              'Settings',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => showMyProfileSheet(context, repository),
-                child: Text(
-                  'Profile',
-                  style: TextStyle(
-                    color: theme.colorScheme.primary,
-                    fontSize: 15.5,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
+          body: Stack(
             children: [
+              ListView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  topInset + 68,
+                  16,
+                  embeddedInTab ? 108 : 36,
+                ),
+                children: [
               // Telegram iOS Centered Profile Header
               if (acc != null)
                 GestureDetector(
@@ -296,9 +288,65 @@ class SettingsScreen extends StatelessWidget {
               const SizedBox(height: 16),
               Center(
                 child: Text(
-                  'TeleFast Mobile · Rust MTProto + SQLite WAL\nTelegram iOS UI · Powered by Nekogram Tweaks',
+                  'TeleFast Mobile · Rust MTProto + SQLite WAL\niOS 26 Liquid Glass · Powered by Nekogram Tweaks',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: colors.secondaryText),
+                ),
+              ),
+                ],
+              ),
+              // Floating iOS 26 Liquid Glass Settings Header
+              Positioned(
+                top: topInset + 8,
+                left: 14,
+                right: 14,
+                child: Row(
+                  children: [
+                    if (!embeddedInTab)
+                      LiquidGlassButton(
+                        enabled: glassEnabled,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        onTap: () => Navigator.of(context).maybePop(),
+                        child: Icon(
+                          CupertinoIcons.chevron_back,
+                          size: 20,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 68),
+                    const Spacer(),
+                    LiquidGlassSurface(
+                      enabled: glassEnabled,
+                      borderRadius: BorderRadius.circular(22),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      child: const Text(
+                        'Settings',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.25,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    LiquidGlassButton(
+                      enabled: glassEnabled,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      onTap: () => showMyProfileSheet(context, repository),
+                      child: Text(
+                        'Profile',
+                        style: TextStyle(
+                          color: theme.colorScheme.primary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -323,12 +371,10 @@ class AppearanceSettingsScreen extends StatelessWidget {
         final colors = theme.extension<TeleFastColors>()!;
         final s = repository.settings;
 
-        return Scaffold(
-          backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(title: const Text('Appearance')),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-            children: [
+        return _LiquidSubpageScaffold(
+          title: 'Appearance',
+          glassEnabled: repository.neko.transparentBars,
+          children: [
               // Live iOS Bubble Preview Card
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
@@ -517,8 +563,7 @@ class AppearanceSettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-            ],
-          ),
+          ],
         );
       },
     );
@@ -535,15 +580,12 @@ class ChatEmojiSettingsScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: repository,
       builder: (context, _) {
-        final colors = Theme.of(context).extension<TeleFastColors>()!;
         final s = repository.settings;
 
-        return Scaffold(
-          backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(title: const Text('Chat & Emoji')),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-            children: [
+        return _LiquidSubpageScaffold(
+          title: 'Chat & Emoji',
+          glassEnabled: repository.neko.transparentBars,
+          children: [
               _GroupHeader('EMOJI'),
               _IosSettingsGroup(
                 children: [
@@ -620,8 +662,7 @@ class ChatEmojiSettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-            ],
-          ),
+          ],
         );
       },
     );
@@ -639,15 +680,12 @@ class NekoSettingsScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: repository,
       builder: (context, _) {
-        final colors = Theme.of(context).extension<TeleFastColors>()!;
         final n = repository.neko;
 
-        return Scaffold(
-          backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(title: const Text('Neko Settings')),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-            children: [
+        return _LiquidSubpageScaffold(
+          title: 'Neko Settings',
+          glassEnabled: n.transparentBars,
+          children: [
               _GroupHeader('GENERAL & PRIVACY'),
               _IosSettingsGroup(
                 children: [
@@ -734,8 +772,9 @@ class NekoSettingsScreen extends StatelessWidget {
               _IosSettingsGroup(
                 children: [
                   _IosSwitchTile(
-                    title: 'Frosted Glass Navigation Bars',
-                    subtitle: 'iOS translucent blur on headers and tab bar',
+                    title: 'iOS 26 Liquid Glass',
+                    subtitle:
+                        'Refractive floating glass headers, composer & tab bar',
                     value: n.transparentBars,
                     onChanged: (v) => repository
                         .updateNekoSettings(n.copyWith(transparentBars: v)),
@@ -761,8 +800,7 @@ class NekoSettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-            ],
-          ),
+          ],
         );
       },
     );
@@ -779,13 +817,10 @@ class DataStorageSettingsScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: repository,
       builder: (context, _) {
-        final colors = Theme.of(context).extension<TeleFastColors>()!;
-        return Scaffold(
-          backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(title: const Text('Data and Storage')),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-            children: [
+        return _LiquidSubpageScaffold(
+          title: 'Data and Storage',
+          glassEnabled: repository.neko.transparentBars,
+          children: [
               _GroupHeader('AUTOMATIC MEDIA DOWNLOAD'),
               _IosSettingsGroup(
                 children: [
@@ -811,8 +846,7 @@ class DataStorageSettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
-            ],
-          ),
+          ],
         );
       },
     );
@@ -843,117 +877,235 @@ class _ActiveSessionsScreenState extends State<ActiveSessionsScreen> {
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
         final sessions = widget.repository.sessions;
+        final glassEnabled = widget.repository.neko.transparentBars;
+        final topInset = MediaQuery.of(context).padding.top;
 
         return Scaffold(
           backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(
-            title: const Text('Devices'),
-            actions: [
-              IconButton(
-                icon: Icon(
-                  CupertinoIcons.refresh,
-                  color: theme.colorScheme.primary,
+          body: Stack(
+            children: [
+              widget.repository.loadingSessions && sessions.isEmpty
+                  ? const Center(child: CupertinoActivityIndicator(radius: 14))
+                  : sessions.isEmpty
+                      ? Center(
+                          child: Text(
+                            'No active sessions reported',
+                            style: TextStyle(color: colors.secondaryText),
+                          ),
+                        )
+                      : ListView(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            topInset + 68,
+                            16,
+                            36,
+                          ),
+                          children: [
+                            _GroupHeader('ACTIVE SESSIONS (${sessions.length})'),
+                            _IosSettingsGroup(
+                              children: [
+                                for (var i = 0; i < sessions.length; i++) ...[
+                                  ListTile(
+                                    leading: Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: BoxDecoration(
+                                        color: sessions[i].current
+                                            ? const Color(0xFF34C759)
+                                            : const Color(0xFF007AFF),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Icon(
+                                        sessions[i]
+                                                    .platform
+                                                    .toLowerCase()
+                                                    .contains('android') ||
+                                                sessions[i]
+                                                    .platform
+                                                    .toLowerCase()
+                                                    .contains('ios')
+                                            ? CupertinoIcons
+                                                .device_phone_portrait
+                                            : CupertinoIcons.device_laptop,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                    ),
+                                    title: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            sessions[i].deviceModel,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                        ),
+                                        if (sessions[i].current)
+                                          Text(
+                                            'This device',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    subtitle: Text(
+                                      '${sessions[i].appName} ${sessions[i].appVersion} · ${sessions[i].platform}\n${sessions[i].country} · ${sessions[i].ip}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.secondaryText,
+                                      ),
+                                    ),
+                                    isThreeLine: true,
+                                    trailing: sessions[i].current
+                                        ? null
+                                        : IconButton(
+                                            tooltip: 'Terminate session',
+                                            icon: const Icon(
+                                              CupertinoIcons.xmark_circle_fill,
+                                              color: Color(0xFFFF3B30),
+                                            ),
+                                            onPressed: () => widget.repository
+                                                .terminateSession(
+                                              sessions[i].hash,
+                                            ),
+                                          ),
+                                  ),
+                                  if (i + 1 < sessions.length)
+                                    Divider(
+                                      height: 0.5,
+                                      indent: 60,
+                                      color: colors.subtleBorder,
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+              Positioned(
+                top: topInset + 8,
+                left: 14,
+                right: 14,
+                child: Row(
+                  children: [
+                    LiquidGlassButton(
+                      enabled: glassEnabled,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      onTap: () => Navigator.of(context).maybePop(),
+                      child: Icon(
+                        CupertinoIcons.chevron_back,
+                        size: 20,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    const Spacer(),
+                    LiquidGlassSurface(
+                      enabled: glassEnabled,
+                      borderRadius: BorderRadius.circular(22),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      child: const Text(
+                        'Devices',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.25,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    LiquidGlassButton(
+                      enabled: glassEnabled,
+                      padding: EdgeInsets.zero,
+                      onTap: widget.repository.loadActiveSessions,
+                      child: Icon(
+                        CupertinoIcons.refresh,
+                        size: 19,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ],
                 ),
-                onPressed: widget.repository.loadActiveSessions,
               ),
             ],
           ),
-          body: widget.repository.loadingSessions && sessions.isEmpty
-              ? const Center(child: CupertinoActivityIndicator(radius: 14))
-              : sessions.isEmpty
-                  ? Center(
-                      child: Text(
-                        'No active sessions reported',
-                        style: TextStyle(color: colors.secondaryText),
-                      ),
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-                      children: [
-                        _GroupHeader('ACTIVE SESSIONS (${sessions.length})'),
-                        _IosSettingsGroup(
-                          children: [
-                            for (var i = 0; i < sessions.length; i++) ...[
-                              ListTile(
-                                leading: Container(
-                                  width: 32,
-                                  height: 32,
-                                  decoration: BoxDecoration(
-                                    color: sessions[i].current
-                                        ? const Color(0xFF34C759)
-                                        : const Color(0xFF007AFF),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Icon(
-                                    sessions[i]
-                                                .platform
-                                                .toLowerCase()
-                                                .contains('android') ||
-                                            sessions[i]
-                                                .platform
-                                                .toLowerCase()
-                                                .contains('ios')
-                                        ? CupertinoIcons.device_phone_portrait
-                                        : CupertinoIcons.device_laptop,
-                                    color: Colors.white,
-                                    size: 18,
-                                  ),
-                                ),
-                                title: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        sessions[i].deviceModel,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                    ),
-                                    if (sessions[i].current)
-                                      Text(
-                                        'This device',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                          color: theme.colorScheme.primary,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                subtitle: Text(
-                                  '${sessions[i].appName} ${sessions[i].appVersion} · ${sessions[i].platform}\n${sessions[i].country} · ${sessions[i].ip}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: colors.secondaryText,
-                                  ),
-                                ),
-                                isThreeLine: true,
-                                trailing: sessions[i].current
-                                    ? null
-                                    : IconButton(
-                                        tooltip: 'Terminate session',
-                                        icon: const Icon(
-                                          CupertinoIcons.xmark_circle_fill,
-                                          color: Color(0xFFFF3B30),
-                                        ),
-                                        onPressed: () => widget.repository
-                                            .terminateSession(sessions[i].hash),
-                                      ),
-                              ),
-                              if (i + 1 < sessions.length)
-                                Divider(
-                                  height: 0.5,
-                                  indent: 60,
-                                  color: colors.subtleBorder,
-                                ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
         );
       },
+    );
+  }
+}
+
+class _LiquidSubpageScaffold extends StatelessWidget {
+  const _LiquidSubpageScaffold({
+    required this.title,
+    required this.glassEnabled,
+    required this.children,
+  });
+
+  final String title;
+  final bool glassEnabled;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.extension<TeleFastColors>()!;
+    final topInset = MediaQuery.of(context).padding.top;
+
+    return Scaffold(
+      backgroundColor: colors.iosGroupedBg,
+      body: Stack(
+        children: [
+          ListView(
+            padding: EdgeInsets.fromLTRB(16, topInset + 68, 16, 36),
+            children: children,
+          ),
+          Positioned(
+            top: topInset + 8,
+            left: 14,
+            right: 14,
+            child: Row(
+              children: [
+                LiquidGlassButton(
+                  enabled: glassEnabled,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  onTap: () => Navigator.of(context).maybePop(),
+                  child: Icon(
+                    CupertinoIcons.chevron_back,
+                    size: 20,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+                const Spacer(),
+                LiquidGlassSurface(
+                  enabled: glassEnabled,
+                  borderRadius: BorderRadius.circular(22),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.25,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                const SizedBox(width: 44),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -985,11 +1137,18 @@ class _IosSettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = Theme.of(context).extension<TeleFastColors>()!;
     return Container(
       decoration: BoxDecoration(
         color: colors.iosCardBg,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.05),
+          width: 0.7,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(mainAxisSize: MainAxisSize.min, children: children),

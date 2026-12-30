@@ -4,6 +4,17 @@ All notable changes to **TeleFast** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **iOS 26 Liquid Glass Mobile UI:** Redesigned TeleFast Mobile with floating sculpted glass capsules (`BackdropFilter` Gaussian blur, luminous sheen gradients, and specular rim borders), morphing floating 4-tab Liquid Glass bottom bar, floating top navigation pills (`< [unread]`, title capsule, avatar ring, `Edit`/`Chats`/compose, `Search` capsule, folder pills), floating Liquid Glass message composer, Liquid Glass date pills, and Liquid Glass Settings headers &amp; subpages.
+- **Mobile Documentation Screenshots:** Added retina iOS 26 Liquid Glass screenshots (`mobile-chats.png`, `mobile-chat.png`, `mobile-settings.png`) and full Mobile documentation to `README.md`.
+
+### Performance &amp; Fixed
+- **Lock-free SQLite WAL concurrent reads:** Added a dedicated read connection in `Archive` so opening chats and `WarmBoot` never stall behind background `upsert_dialogs`/`upsert_messages` writes.
+- **Eliminated Mobile message-loading lag:** Reordered `select_chat` to prioritize `messages.getHistory` ahead of pinned-message and delayed `MarkAsRead` RPCs, emitted messages immediately before spawning background SQLite persistence, lowered startup avatar bursts (`120 -> 24`), tuned media/avatar semaphores, started top-8 chat prefetching after the first 20 dialogs, and increased the mobile FFI Tokio runtime to 4 worker threads.
+- **Fixed Flutter unmount assertion:** Removed synchronous `notifyListeners()` from `TeleFastRepository.clearActiveChat()` called during `ConversationScreen.dispose()`.
+
 ## [0.3.0] - 2026-12-29
 
 ### Added
