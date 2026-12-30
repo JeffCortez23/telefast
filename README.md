@@ -21,7 +21,7 @@
 TeleFast combines a **shared Rust (`telefast-core`) MTProto + SQLite WAL engine** with two native-feeling frontends:
 
 - **Desktop (Linux, macOS, Windows):** Native `eframe`/`egui` + `fastframe` UI blending the visual minimalism of [**ZapFast**](https://github.com/crmne/zapfast) with the day-to-day ergonomics of **Telegram Desktop**.
-- **Mobile (Android & iOS):** Flutter UI wired directly to `telefast-mobile-ffi` (`dart:ffi`) featuring **Apple iOS 26 Liquid Glass** floating translucent navigation bars, specular rim highlights, optical Gaussian blur, and **Nekogram (`Neko Settings`)** power-user tweaks.
+- **Mobile (Android & iOS):** Flutter UI wired directly to `telefast-mobile-ffi` (`dart:ffi`) featuring **Apple iOS 26 Liquid Glass** floating translucent navigation bars, specular rim highlights, optical Gaussian blur, and built-in **TeleFast Tweaks**.
 
 ## Screenshots
 
@@ -31,14 +31,14 @@ TeleFast combines a **shared Rust (`telefast-core`) MTProto + SQLite WAL engine*
 | :---: | :---: | :---: |
 | ![TeleFast QR Login](docs/screenshots/login.png) | ![TeleFast Chat View](docs/screenshots/chat.png) | ![TeleFast Settings](docs/screenshots/settings.png) |
 
-### Mobile (Android &amp; iOS &mdash; iOS 26 Liquid Glass + Nekogram Tweaks)
+### Mobile (Android &amp; iOS &mdash; iOS 26 Liquid Glass)
 
 <table>
   <tr>
     <td align="center"><strong>Chats &amp; Folders</strong></td>
     <td align="center"><strong>Chat (Day Liquid Glass)</strong></td>
     <td align="center"><strong>Hero Profile</strong></td>
-    <td align="center"><strong>Settings &amp; Nekogram</strong></td>
+    <td align="center"><strong>Settings &amp; Tweaks</strong></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/mobile-chats.png" alt="TeleFast Mobile Chats Liquid Glass" width="210" /></td>
@@ -56,7 +56,7 @@ telefast/
 │   ├── telefast-core/        # UI-agnostic Rust MTProto client, lock-free SQLite WAL archive, media & emoji engine
 │   ├── telefast-desktop/     # Native Desktop GUI (eframe/egui, fastframe, LRU GPU texture cache)
 │   └── telefast-mobile-ffi/  # Panic-safe C ABI cdylib/staticlib bridge for Android & iOS
-├── mobile/                   # Flutter iOS 26 Liquid Glass + Nekogram client (Android APK & iOS IPA)
+├── mobile/                   # Flutter iOS 26 Liquid Glass mobile client (Android APK & iOS IPA)
 └── scripts/                  # Cross-compilation scripts for Android NDK & iOS (xcframework / staticlib)
 ```
 
@@ -68,9 +68,10 @@ telefast/
 - **Zero-contention cold message loading:** `messages.getHistory` runs immediately before pinned-message or read-receipt RPCs, emits messages to the UI prior to background SQLite persistence, and uses tuned media/avatar semaphores + eager top-8 chat prefetching so opening any chat feels instantaneous.
 - **Virtualized zero-clone chat list & bounded LRU GPU cache:** Handles 600+ dialogs smoothly with flat RAM/VRAM usage.
 
-### TeleFast Mobile — iOS 26 Liquid Glass &amp; Nekogram Tweaks
-- **Authentic iOS 26 Liquid Glass UI:** Floating sculpted glass capsules (`BackdropFilter` Gaussian refraction + specular rim borders + floating ambient shadows), morphing 4-tab Liquid Glass bottom bar (`Contacts`, `Calls`, `Chats`, `Settings`), floating header pills, floating Liquid Glass message composer, and blurred iOS context menus.
-- **Neko Settings (Nekogram power tweaks):** Hide Phone Number, Show Peer &amp; Message IDs, Ignore Muted Count in Badges, Swipe-to-Reply, Confirm Before Sending Sticker, Double-Tap Action (`React`, `Reply`, `Copy`, `None`), Show Seconds in Timestamps, Disable Bubble Tails, Folder Tabs toggle, and Liquid Glass toggle.
+### TeleFast Mobile — iOS 26 Liquid Glass &amp; Power Tweaks
+- **Authentic iOS 26 Liquid Glass UI:** Floating sculpted glass capsules (`BackdropFilter` Gaussian refraction + specular rim borders + floating ambient shadows), morphing 4-tab Liquid Glass bottom bar (`Contacts`, `Calls`, `Chats`, `Settings`), floating header pills, unified floating Liquid Glass composer, full-bleed hero contact profiles, and blurred iOS context menus.
+- **Native Telegram Media &amp; Calling:** Camera photo/video capture, gallery picker, native Voice Note recording &amp; waveform playback, circular Video Notes (`round_message`), native video player lightbox, file sharing &amp; opening, and MTProto voice/video call signaling with full-screen Liquid Glass call UI.
+- **TeleFast Tweaks:** Hide Phone Number, Show Peer &amp; Message IDs, Ignore Muted Count in Badges, Ask Before Calling, Confirm Voice/Video Notes, Hide Keyboard on Scroll, Swipe-to-Reply, Confirm Before Sending Sticker, Sticker Size slider, Hide Time on Stickers, customizable Double-Tap Action, Inline Message Translation, Forward Without Quote, Save to Saved Messages, Repeat (+1), Message Details Inspector, Hide "All Chats" tab, Disable Number Rounding, and JSON config export.
 - **Full MTProto parity:** QR + phone/code/2FA login, real Telegram folders, Forum Topics, Contacts, Recent Calls, Active Devices session termination, multi-select forward/delete, per-chat drafts, inline video &amp; image-document previews with Lightbox, and Emoji/Sticker picker.
 
 ### Authentication &amp; Navigation

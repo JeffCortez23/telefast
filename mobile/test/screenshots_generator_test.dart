@@ -247,10 +247,10 @@ TeleFastRepository _buildDemoRepository() {
         {
           'peer_id': 206,
           'peer_kind': 'Group',
-          'title': 'Neko Power Users',
-          'username': 'neko_power',
+          'title': 'TeleFast Power Users',
+          'username': 'telefast_power',
           'last_message_id': 611,
-          'last_message_text': 'Hide Phone + Show IDs + Swipe to Reply enabled',
+          'last_message_text': 'Hide Phone + Show IDs + Inline Translate enabled',
           'last_message_date': now - 16000,
           'unread_count': 1,
           'pinned': false,
@@ -298,9 +298,9 @@ TeleFastRepository _buildDemoRepository() {
     },
   });
 
-  // Hide phone number in demo Settings screenshot via Nekogram privacy toggle!
-  repo.updateNekoSettings(
-    const NekoSettings(hidePhoneNumber: true, showIds: false),
+  // Hide phone number in demo Settings screenshot via TeleFast privacy toggle!
+  repo.updateTweaks(
+    const TeleFastTweaks(hidePhoneNumber: true, showIds: false),
   );
 
   repo.debugHandleBackendEvent({
@@ -368,7 +368,7 @@ TeleFastRepository _buildDemoRepository() {
           'reply_preview':
               'Jeff: Acabo de compilar TeleFast Mobile con núcleo Rust MTProto...',
           'text':
-              'Qué brutal se ven las barras flotantes con efecto de cristal líquido y los ajustes de Nekogram 😍',
+              'Qué brutal se ven las barras flotantes con efecto de cristal líquido y los ajustes avanzados de TeleFast 😍',
           'date': now - 1600,
           'edited': false,
           'media': 'None',

@@ -44,8 +44,8 @@ enum AccentOverrideChoice {
   }
 }
 
-/// Classic Nekogram customizable double-tap gesture on any message bubble.
-enum NekoDoubleTapAction {
+/// Customizable double-tap gesture on any message bubble.
+enum MessageDoubleTapAction {
   reaction('Quick Reaction'),
   reply('Reply'),
   copy('Copy Text'),
@@ -53,67 +53,117 @@ enum NekoDoubleTapAction {
   forward('Forward'),
   none('Disabled');
 
-  const NekoDoubleTapAction(this.label);
+  const MessageDoubleTapAction(this.label);
   final String label;
 
-  static NekoDoubleTapAction fromName(String? raw) {
-    for (final v in NekoDoubleTapAction.values) {
+  static MessageDoubleTapAction fromName(String? raw) {
+    for (final v in MessageDoubleTapAction.values) {
       if (v.name == raw) return v;
     }
-    return NekoDoubleTapAction.reaction;
+    return MessageDoubleTapAction.reaction;
   }
 }
 
-/// Nekogram-inspired power-user settings persisted locally alongside SQLite WAL.
-class NekoSettings {
-  const NekoSettings({
+/// TeleFast advanced power-user tweaks persisted locally alongside SQLite WAL.
+class TeleFastTweaks {
+  const TeleFastTweaks({
     this.hidePhoneNumber = false,
     this.showIds = true,
     this.confirmBeforeSendingSticker = false,
+    this.confirmBeforeAvMessage = false,
+    this.askBeforeCall = true,
     this.swipeToReply = true,
     this.ignoreMutedCount = true,
-    this.doubleTapAction = NekoDoubleTapAction.reaction,
+    this.doubleTapAction = MessageDoubleTapAction.reaction,
     this.showFoldersOnTop = true,
+    this.hideAllChatsFolder = false,
     this.showSecondsInTime = false,
     this.disableBubbleTails = false,
     this.transparentBars = true,
+    this.hideKeyboardOnScroll = true,
+    this.hideTimeOnSticker = false,
+    this.stickerSize = 160.0,
+    this.disableNumberRounding = false,
+    this.showNoQuoteForward = true,
+    this.showSaveToSaved = true,
+    this.showRepeatMessage = true,
+    this.showMessageDetails = true,
+    this.showTranslate = true,
   });
 
   final bool hidePhoneNumber;
   final bool showIds;
   final bool confirmBeforeSendingSticker;
+  final bool confirmBeforeAvMessage;
+  final bool askBeforeCall;
   final bool swipeToReply;
   final bool ignoreMutedCount;
-  final NekoDoubleTapAction doubleTapAction;
+  final MessageDoubleTapAction doubleTapAction;
   final bool showFoldersOnTop;
+  final bool hideAllChatsFolder;
   final bool showSecondsInTime;
   final bool disableBubbleTails;
   final bool transparentBars;
+  final bool hideKeyboardOnScroll;
+  final bool hideTimeOnSticker;
+  final double stickerSize;
+  final bool disableNumberRounding;
+  final bool showNoQuoteForward;
+  final bool showSaveToSaved;
+  final bool showRepeatMessage;
+  final bool showMessageDetails;
+  final bool showTranslate;
 
-  NekoSettings copyWith({
+  TeleFastTweaks copyWith({
     bool? hidePhoneNumber,
     bool? showIds,
     bool? confirmBeforeSendingSticker,
+    bool? confirmBeforeAvMessage,
+    bool? askBeforeCall,
     bool? swipeToReply,
     bool? ignoreMutedCount,
-    NekoDoubleTapAction? doubleTapAction,
+    MessageDoubleTapAction? doubleTapAction,
     bool? showFoldersOnTop,
+    bool? hideAllChatsFolder,
     bool? showSecondsInTime,
     bool? disableBubbleTails,
     bool? transparentBars,
+    bool? hideKeyboardOnScroll,
+    bool? hideTimeOnSticker,
+    double? stickerSize,
+    bool? disableNumberRounding,
+    bool? showNoQuoteForward,
+    bool? showSaveToSaved,
+    bool? showRepeatMessage,
+    bool? showMessageDetails,
+    bool? showTranslate,
   }) {
-    return NekoSettings(
+    return TeleFastTweaks(
       hidePhoneNumber: hidePhoneNumber ?? this.hidePhoneNumber,
       showIds: showIds ?? this.showIds,
       confirmBeforeSendingSticker:
           confirmBeforeSendingSticker ?? this.confirmBeforeSendingSticker,
+      confirmBeforeAvMessage:
+          confirmBeforeAvMessage ?? this.confirmBeforeAvMessage,
+      askBeforeCall: askBeforeCall ?? this.askBeforeCall,
       swipeToReply: swipeToReply ?? this.swipeToReply,
       ignoreMutedCount: ignoreMutedCount ?? this.ignoreMutedCount,
       doubleTapAction: doubleTapAction ?? this.doubleTapAction,
       showFoldersOnTop: showFoldersOnTop ?? this.showFoldersOnTop,
+      hideAllChatsFolder: hideAllChatsFolder ?? this.hideAllChatsFolder,
       showSecondsInTime: showSecondsInTime ?? this.showSecondsInTime,
       disableBubbleTails: disableBubbleTails ?? this.disableBubbleTails,
       transparentBars: transparentBars ?? this.transparentBars,
+      hideKeyboardOnScroll: hideKeyboardOnScroll ?? this.hideKeyboardOnScroll,
+      hideTimeOnSticker: hideTimeOnSticker ?? this.hideTimeOnSticker,
+      stickerSize: stickerSize ?? this.stickerSize,
+      disableNumberRounding:
+          disableNumberRounding ?? this.disableNumberRounding,
+      showNoQuoteForward: showNoQuoteForward ?? this.showNoQuoteForward,
+      showSaveToSaved: showSaveToSaved ?? this.showSaveToSaved,
+      showRepeatMessage: showRepeatMessage ?? this.showRepeatMessage,
+      showMessageDetails: showMessageDetails ?? this.showMessageDetails,
+      showTranslate: showTranslate ?? this.showTranslate,
     );
   }
 
@@ -121,30 +171,57 @@ class NekoSettings {
         'hide_phone_number': hidePhoneNumber,
         'show_ids': showIds,
         'confirm_before_sending_sticker': confirmBeforeSendingSticker,
+        'confirm_before_av_message': confirmBeforeAvMessage,
+        'ask_before_call': askBeforeCall,
         'swipe_to_reply': swipeToReply,
         'ignore_muted_count': ignoreMutedCount,
         'double_tap_action': doubleTapAction.name,
         'show_folders_on_top': showFoldersOnTop,
+        'hide_all_chats_folder': hideAllChatsFolder,
         'show_seconds_in_time': showSecondsInTime,
         'disable_bubble_tails': disableBubbleTails,
         'transparent_bars': transparentBars,
+        'hide_keyboard_on_scroll': hideKeyboardOnScroll,
+        'hide_time_on_sticker': hideTimeOnSticker,
+        'sticker_size': stickerSize,
+        'disable_number_rounding': disableNumberRounding,
+        'show_no_quote_forward': showNoQuoteForward,
+        'show_save_to_saved': showSaveToSaved,
+        'show_repeat_message': showRepeatMessage,
+        'show_message_details': showMessageDetails,
+        'show_translate': showTranslate,
       };
 
-  factory NekoSettings.fromJson(Map<String, dynamic> json) {
-    return NekoSettings(
+  factory TeleFastTweaks.fromJson(Map<String, dynamic> json) {
+    return TeleFastTweaks(
       hidePhoneNumber: (json['hide_phone_number'] as bool?) ?? false,
       showIds: (json['show_ids'] as bool?) ?? true,
       confirmBeforeSendingSticker:
           (json['confirm_before_sending_sticker'] as bool?) ?? false,
+      confirmBeforeAvMessage:
+          (json['confirm_before_av_message'] as bool?) ?? false,
+      askBeforeCall: (json['ask_before_call'] as bool?) ?? true,
       swipeToReply: (json['swipe_to_reply'] as bool?) ?? true,
       ignoreMutedCount: (json['ignore_muted_count'] as bool?) ?? true,
-      doubleTapAction: NekoDoubleTapAction.fromName(
+      doubleTapAction: MessageDoubleTapAction.fromName(
         json['double_tap_action'] as String?,
       ),
       showFoldersOnTop: (json['show_folders_on_top'] as bool?) ?? true,
+      hideAllChatsFolder: (json['hide_all_chats_folder'] as bool?) ?? false,
       showSecondsInTime: (json['show_seconds_in_time'] as bool?) ?? false,
       disableBubbleTails: (json['disable_bubble_tails'] as bool?) ?? false,
       transparentBars: (json['transparent_bars'] as bool?) ?? true,
+      hideKeyboardOnScroll: (json['hide_keyboard_on_scroll'] as bool?) ?? true,
+      hideTimeOnSticker: (json['hide_time_on_sticker'] as bool?) ?? false,
+      stickerSize:
+          ((json['sticker_size'] as num?)?.toDouble() ?? 160.0).clamp(100, 220),
+      disableNumberRounding:
+          (json['disable_number_rounding'] as bool?) ?? false,
+      showNoQuoteForward: (json['show_no_quote_forward'] as bool?) ?? true,
+      showSaveToSaved: (json['show_save_to_saved'] as bool?) ?? true,
+      showRepeatMessage: (json['show_repeat_message'] as bool?) ?? true,
+      showMessageDetails: (json['show_message_details'] as bool?) ?? true,
+      showTranslate: (json['show_translate'] as bool?) ?? true,
     );
   }
 }

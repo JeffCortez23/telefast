@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Cargo Workspace Architecture:** Split into UI-agnostic `telefast-core`, `telefast-desktop`, and C ABI `telefast-mobile-ffi` so desktop and mobile share the exact same Rust MTProto + SQLite WAL core.
-- **TeleFast Mobile (Android & iOS):** Flutter client featuring Telegram iOS design language (frosted glass 4-tab bar, OLED Night / Night Blue / iOS Day themes, curved iOS bubbles, blurred context menus, swipe-to-reply, per-chat drafts, Forum Topics, Emoji/Sticker picker, Contacts, Calls, Active Devices) + **Neko Settings** power-user tweaks.
+- **TeleFast Mobile (Android & iOS):** Flutter client featuring iOS 26 Liquid Glass UI (floating translucent 4-tab bar, OLED Night / Night Blue / iOS Day themes, curved bubbles, blurred context menus, swipe-to-reply, per-chat drafts, Forum Topics, Emoji/Sticker picker, Contacts, Calls, Active Devices) and built-in **TeleFast Tweaks** power settings.
 - **Video & Image Document Previews (Desktop & Mobile):** Instant video thumbnail previews (`video_cover` / `Document::thumbs` in `64 KiB` chunks) with circular Play button, duration/size badges, image-document previews with Lightbox, and on-demand history preview loading.
 - **Automated Mobile Releases:** GitHub Actions now builds and publishes `android-arm64.apk` and `ios-arm64-unsigned.ipa` alongside Linux, macOS (ARM64 & x86_64), Windows, and `SHA256SUMS.txt`.
 

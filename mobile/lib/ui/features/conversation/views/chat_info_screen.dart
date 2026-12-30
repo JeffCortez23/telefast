@@ -53,6 +53,44 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     }
   }
 
+  Future<void> _confirmAndCall(
+    BuildContext context, {
+    required String peerTitle,
+    required bool video,
+    String? avatarPath,
+  }) async {
+    if (widget.repository.tweaks.askBeforeCall) {
+      final ok = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (ctx) => CupertinoAlertDialog(
+          title: Text(video ? 'Start Video Call?' : 'Start Voice Call?'),
+          content: Text('Call $peerTitle via Telegram?'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Call'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !context.mounted) return;
+    }
+    if (!context.mounted) return;
+    await CallScreen.launch(
+      context,
+      repository: widget.repository,
+      peerId: widget.chatId,
+      peerTitle: peerTitle,
+      video: video,
+      avatarPath: avatarPath,
+    );
+  }
+
   void _showMoreActions(DialogSummary? d) {
     if (d == null) return;
     showCupertinoModalPopup<void>(
@@ -104,11 +142,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
       builder: (context, _) {
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
-        final glass = widget.repository.neko.transparentBars;
+        final glass = widget.repository.tweaks.transparentBars;
         final d = widget.repository.dialogById(widget.chatId);
         final links = widget.repository.sharedLinksFor(widget.chatId);
         final messages = widget.repository.messagesFor(widget.chatId);
-        final showIds = widget.repository.neko.showIds;
+        final showIds = widget.repository.tweaks.showIds;
         final topInset = MediaQuery.of(context).padding.top;
 
         final hasAvatar = d?.hasExistingAvatar ?? false;
@@ -302,10 +340,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                   icon: CupertinoIcons.phone_fill,
                                   label: 'call',
                                   glassEnabled: glass,
-                                  onTap: () => CallScreen.launch(
+                                  onTap: () => _confirmAndCall(
                                     context,
-                                    repository: widget.repository,
-                                    peerId: widget.chatId,
                                     peerTitle: d?.title ?? 'Chat',
                                     video: false,
                                     avatarPath: d?.avatarPath,
@@ -315,10 +351,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                   icon: CupertinoIcons.videocam_fill,
                                   label: 'video',
                                   glassEnabled: glass,
-                                  onTap: () => CallScreen.launch(
+                                  onTap: () => _confirmAndCall(
                                     context,
-                                    repository: widget.repository,
-                                    peerId: widget.chatId,
                                     peerTitle: d?.title ?? 'Chat',
                                     video: true,
                                     avatarPath: d?.avatarPath,
@@ -412,7 +446,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         if (showIds ||
                             (d?.username == null && d?.membersCount == null))
                           _InfoMetaRow(
-                            label: showIds ? 'peer ID (Neko)' : 'chat ID',
+                            label: 'peer ID',
                             value: '${widget.chatId}',
                             valueColor: theme.colorScheme.primary,
                             onTap: () {

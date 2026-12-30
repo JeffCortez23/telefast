@@ -30,7 +30,7 @@ class _IosTabShellState extends State<IosTabShell> {
     final repo = widget.repository;
     final unread =
         repo.settings.showUnreadBadges ? repo.totalUnreadBadgeCount : 0;
-    final glass = repo.neko.transparentBars;
+    final glass = repo.tweaks.transparentBars;
 
     return Scaffold(
       extendBody: true,
@@ -107,7 +107,7 @@ class _IosContactsTabState extends State<_IosContactsTab> {
     final repo = widget.repository;
     final theme = Theme.of(context);
     final colors = theme.extension<TeleFastColors>()!;
-    final glass = repo.neko.transparentBars;
+    final glass = repo.tweaks.transparentBars;
     final topPad = MediaQuery.of(context).padding.top;
 
     final q = _query.trim().toLowerCase();
@@ -348,7 +348,7 @@ class _IosCallsTabState extends State<_IosCallsTab> {
     final repo = widget.repository;
     final theme = Theme.of(context);
     final colors = theme.extension<TeleFastColors>()!;
-    final glass = repo.neko.transparentBars;
+    final glass = repo.tweaks.transparentBars;
     final topPad = MediaQuery.of(context).padding.top;
     final calls = repo.calls.where((c) => !_missedOnly || c.missed).toList();
 

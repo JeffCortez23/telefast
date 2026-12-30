@@ -64,6 +64,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   bool _recordingVoice = false;
   int _voiceRecordSecs = 0;
   Timer? _voiceTimer;
+  final Map<int, String> _translationsByMsgId = {};
 
   @override
   void initState() {
@@ -209,7 +210,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   }
 
   Future<void> _handleStickerSend(StickerItem sticker) async {
-    if (widget.repository.neko.confirmBeforeSendingSticker) {
+    if (widget.repository.tweaks.confirmBeforeSendingSticker) {
       final confirmed = await showCupertinoDialog<bool>(
         context: context,
         builder: (ctx) => CupertinoAlertDialog(
@@ -257,7 +258,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     _composerFocus.unfocus();
     final action = await showLiquidAttachmentSheet(
       context,
-      glassEnabled: widget.repository.neko.transparentBars,
+      glassEnabled: widget.repository.tweaks.transparentBars,
     );
     if (action == null || !mounted) return;
 
@@ -528,32 +529,32 @@ class _ConversationScreenState extends State<ConversationScreen> {
     return a.year == b.year && a.month == b.month && a.day == b.day;
   }
 
-  void _handleNekoDoubleTap(ChatMessage msg) {
-    final action = widget.repository.neko.doubleTapAction;
-    if (action == NekoDoubleTapAction.none) return;
+  void _handleDoubleTap(ChatMessage msg) {
+    final action = widget.repository.tweaks.doubleTapAction;
+    if (action == MessageDoubleTapAction.none) return;
     HapticFeedback.lightImpact();
 
     switch (action) {
-      case NekoDoubleTapAction.reaction:
+      case MessageDoubleTapAction.reaction:
         widget.repository.sendReaction(
           widget.chatId,
           msg.id,
           widget.repository.settings.quickReaction,
         );
-      case NekoDoubleTapAction.reply:
+      case MessageDoubleTapAction.reply:
         setState(() {
           _editingMessage = null;
           _replyingTo = msg;
         });
         _composerFocus.requestFocus();
-      case NekoDoubleTapAction.copy:
+      case MessageDoubleTapAction.copy:
         if (msg.text.isNotEmpty) {
           Clipboard.setData(ClipboardData(text: msg.text));
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Copied message')),
           );
         }
-      case NekoDoubleTapAction.edit:
+      case MessageDoubleTapAction.edit:
         if (msg.outgoing && msg.text.isNotEmpty) {
           setState(() {
             _replyingTo = null;
@@ -562,14 +563,14 @@ class _ConversationScreenState extends State<ConversationScreen> {
           _composerController.text = msg.text;
           _composerFocus.requestFocus();
         }
-      case NekoDoubleTapAction.forward:
+      case MessageDoubleTapAction.forward:
         _showForwardSheet([msg.id]);
-      case NekoDoubleTapAction.none:
+      case MessageDoubleTapAction.none:
         break;
     }
   }
 
-  void _showForwardSheet(List<int> messageIds) {
+  void _showForwardSheet(List<int> messageIds, {ChatMessage? noQuoteMessage}) {
     var query = '';
     showModalBottomSheet<void>(
       context: context,
@@ -620,17 +621,28 @@ class _ConversationScreenState extends State<ConversationScreen> {
                         title: Text(d.title),
                         onTap: () {
                           Navigator.pop(ctx);
-                          widget.repository.forwardMessages(
-                            widget.chatId,
-                            d.peerId,
-                            messageIds,
-                          );
+                          if (noQuoteMessage != null) {
+                            widget.repository
+                                .sendWithoutQuote(d.peerId, noQuoteMessage);
+                          } else {
+                            widget.repository.forwardMessages(
+                              widget.chatId,
+                              d.peerId,
+                              messageIds,
+                            );
+                          }
                           setState(() {
                             _selectMode = false;
                             _selectedMessageIds.clear();
                           });
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Forwarded to ${d.title}')),
+                            SnackBar(
+                              content: Text(
+                                noQuoteMessage != null
+                                    ? 'Sent to ${d.title} without quote'
+                                    : 'Forwarded to ${d.title}',
+                              ),
+                            ),
                           );
                         },
                       );
@@ -685,12 +697,119 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
+  Future<void> _translateMessage(ChatMessage msg) async {
+    if (_translationsByMsgId.containsKey(msg.id)) {
+      setState(() => _translationsByMsgId.remove(msg.id));
+      return;
+    }
+    final translated = await widget.repository.translateText(msg.text);
+    if (!mounted) return;
+    if (translated == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not translate message right now')),
+      );
+      return;
+    }
+    setState(() => _translationsByMsgId[msg.id] = translated);
+  }
+
+  void _showMessageDetailsSheet(ChatMessage msg) {
+    final colors = Theme.of(context).extension<TeleFastColors>()!;
+    final dt = DateTime.fromMillisecondsSinceEpoch(msg.date * 1000);
+    final rows = <(String, String)>[
+      ('Message ID', '${msg.id}'),
+      ('Chat ID', '${widget.chatId}'),
+      if (msg.senderId != null) ('Sender ID', '${msg.senderId}'),
+      if (msg.senderName.isNotEmpty) ('Sender', msg.senderName),
+      ('Date (ISO)', dt.toIso8601String()),
+      ('Unix Timestamp', '${msg.date}'),
+      ('Media Type', msg.media.kind),
+      if (msg.media.fileName != null) ('File Name', msg.media.fileName!),
+      if (msg.media.mimeType != null) ('MIME Type', msg.media.mimeType!),
+      if (msg.media.width != null && msg.media.height != null)
+        ('Resolution', '${msg.media.width} × ${msg.media.height}'),
+      if (msg.media.sizeBytes != null)
+        ('Size', '${msg.media.sizeBytes} bytes'),
+      if (msg.edited) ('Edited', 'Yes'),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: LiquidGlassSurface(
+            enabled: widget.repository.tweaks.transparentBars,
+            borderRadius: BorderRadius.circular(24),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Message Details',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 340),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: rows.length,
+                    separatorBuilder: (_, _) => Divider(
+                      height: 0.5,
+                      color: colors.subtleBorder.withValues(alpha: 0.5),
+                    ),
+                    itemBuilder: (_, i) {
+                      final (k, v) = rows[i];
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          k,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                        subtitle: Text(
+                          v,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        trailing: Icon(
+                          CupertinoIcons.doc_on_doc,
+                          size: 16,
+                          color: colors.secondaryText,
+                        ),
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: v));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Copied $k')),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Authentic Telegram iOS Blurred Context Menu (floating reactions + preview + iOS rounded menu).
   void _showIosContextMenu(ChatMessage msg) {
     HapticFeedback.mediumImpact();
     final theme = Theme.of(context);
     final colors = theme.extension<TeleFastColors>()!;
-    final showIds = widget.repository.neko.showIds;
+    final tweaks = widget.repository.tweaks;
+    final showIds = tweaks.showIds;
 
     showGeneralDialog<void>(
       context: context,
@@ -748,7 +867,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ),
                     const SizedBox(height: 10),
 
-                    // 2. Highlighted message snippet + Nekogram ID chip
+                    // 2. Highlighted message snippet + ID chip
                     Material(
                       color: Colors.transparent,
                       child: Container(
@@ -802,11 +921,15 @@ class _ConversationScreenState extends State<ConversationScreen> {
                       blurSigma: 28,
                       child: Material(
                         color: Colors.transparent,
-                        child: SizedBox(
-                          width: 244,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: 256,
+                            maxHeight: 380,
+                          ),
+                          child: SingleChildScrollView(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
                             _IosContextAction(
                               label: 'Reply',
                               icon: CupertinoIcons.reply,
@@ -835,6 +958,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                   );
                                 },
                               ),
+                            if (tweaks.showTranslate && msg.text.isNotEmpty)
+                              _IosContextAction(
+                                label: _translationsByMsgId.containsKey(msg.id)
+                                    ? 'Hide Translation'
+                                    : 'Translate',
+                                icon: CupertinoIcons.globe,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  _translateMessage(msg);
+                                },
+                              ),
                             if (msg.outgoing && msg.text.isNotEmpty)
                               _IosContextAction(
                                 label: 'Edit',
@@ -861,6 +995,53 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                 _showForwardSheet([msg.id]);
                               },
                             ),
+                            if (tweaks.showNoQuoteForward &&
+                                (msg.text.isNotEmpty ||
+                                    msg.media.localPath != null))
+                              _IosContextAction(
+                                label: 'Forward (No Quote)',
+                                icon: CupertinoIcons.paperplane,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  _showForwardSheet(
+                                    [msg.id],
+                                    noQuoteMessage: msg,
+                                  );
+                                },
+                              ),
+                            if (tweaks.showSaveToSaved &&
+                                widget.repository.account != null)
+                              _IosContextAction(
+                                label: 'Save to Saved',
+                                icon: CupertinoIcons.bookmark,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  widget.repository.forwardMessage(
+                                    widget.chatId,
+                                    widget.repository.account!.id,
+                                    msg.id,
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Saved to Saved Messages'),
+                                    ),
+                                  );
+                                },
+                              ),
+                            if (tweaks.showRepeatMessage &&
+                                msg.text.isNotEmpty)
+                              _IosContextAction(
+                                label: 'Repeat (+1)',
+                                icon: CupertinoIcons.repeat,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  widget.repository.sendText(
+                                    widget.chatId,
+                                    msg.text,
+                                    topicId: widget.topicId,
+                                  );
+                                },
+                              ),
                             _IosContextAction(
                               label: msg.pinned ? 'Unpin' : 'Pin',
                               icon: msg.pinned
@@ -877,6 +1058,15 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                 }
                               },
                             ),
+                            if (tweaks.showMessageDetails)
+                              _IosContextAction(
+                                label: 'Details',
+                                icon: CupertinoIcons.info_circle,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  _showMessageDetailsSheet(msg);
+                                },
+                              ),
                             _IosContextAction(
                               label: 'Select',
                               icon: CupertinoIcons.checkmark_circle,
@@ -898,10 +1088,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                 _confirmAndDelete([msg.id]);
                               },
                             ),
-                          ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
                     ),
                   ],
                 ),
@@ -981,7 +1172,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
       builder: (context, _) {
         final repo = widget.repository;
         final settings = repo.settings;
-        final neko = repo.neko;
+        final tweaks = repo.tweaks;
         final dialog = repo.dialogById(widget.chatId);
         final allMessages =
             repo.messagesFor(widget.chatId, topicId: widget.topicId);
@@ -1017,7 +1208,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
         final topInset = MediaQuery.of(context).padding.top;
         final bottomInset = MediaQuery.of(context).padding.bottom;
-        final glass = neko.transparentBars;
+        final glass = tweaks.transparentBars;
         final hasPinned = pinned != null && widget.topicId == null;
         final listTopPadding = topInset + 64 + (hasPinned ? 48 : 0);
         final listBottomPadding =
@@ -1074,6 +1265,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
                               : ListView.builder(
                                   controller: _scrollController,
                                   reverse: true,
+                                  keyboardDismissBehavior:
+                                      tweaks.hideKeyboardOnScroll
+                                          ? ScrollViewKeyboardDismissBehavior
+                                              .onDrag
+                                          : ScrollViewKeyboardDismissBehavior
+                                              .manual,
                                   padding: EdgeInsets.fromLTRB(
                                     8,
                                     listTopPadding,
@@ -1132,18 +1329,23 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                                     prevMsg.isService ||
                                                     needsDateHeader),
                                             showTail: isLastInGroup &&
-                                                !neko.disableBubbleTails,
+                                                !tweaks.disableBubbleTails,
                                             selectMode: _selectMode,
                                             selected: isSelected,
                                             timeText: _formatClock(
                                               msg.date,
                                               settings.use24hTime,
-                                              neko.showSecondsInTime,
+                                              tweaks.showSecondsInTime,
                                             ),
                                             fontSize: settings.messageFontSize,
                                             cornerRadius:
                                                 settings.bubbleCornerRadius,
                                             allowJumbo: settings.largeEmoji,
+                                            stickerSize: tweaks.stickerSize,
+                                            hideTimeOnSticker:
+                                                tweaks.hideTimeOnSticker,
+                                            translatedText:
+                                                _translationsByMsgId[msg.id],
                                             colors: colors,
                                             onTap: _selectMode
                                                 ? () {
@@ -1159,7 +1361,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                             onLongPress: () =>
                                                 _showIosContextMenu(msg),
                                             onDoubleTap: () =>
-                                                _handleNekoDoubleTap(msg),
+                                                _handleDoubleTap(msg),
                                             onTapPhoto: (p) =>
                                                 _openLightbox(p, msg.text),
                                             onDownloadMedia: () => repo
@@ -1171,7 +1373,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
                                     if (!msg.isService &&
                                         !_selectMode &&
-                                        neko.swipeToReply) {
+                                        tweaks.swipeToReply) {
                                       rowWidget = Dismissible(
                                         key: ValueKey('msg-swipe-${msg.id}'),
                                         direction: DismissDirection.endToStart,
@@ -2004,6 +2206,9 @@ class _IosMessageRow extends StatelessWidget {
     required this.fontSize,
     required this.cornerRadius,
     required this.allowJumbo,
+    this.stickerSize = 160.0,
+    this.hideTimeOnSticker = false,
+    this.translatedText,
     required this.colors,
     this.onTap,
     required this.onLongPress,
@@ -2021,6 +2226,9 @@ class _IosMessageRow extends StatelessWidget {
   final double fontSize;
   final double cornerRadius;
   final bool allowJumbo;
+  final double stickerSize;
+  final bool hideTimeOnSticker;
+  final String? translatedText;
   final TeleFastColors colors;
   final VoidCallback? onTap;
   final VoidCallback onLongPress;
@@ -2075,22 +2283,23 @@ class _IosMessageRow extends StatelessWidget {
           children: [
             Image.file(
               File(mediaPath),
-              width: 176,
-              height: 176,
+              width: stickerSize,
+              height: stickerSize,
               fit: BoxFit.contain,
             ),
-            Container(
-              margin: const EdgeInsets.only(top: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: colors.servicePillBg,
-                borderRadius: BorderRadius.circular(10),
+            if (!hideTimeOnSticker)
+              Container(
+                margin: const EdgeInsets.only(top: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: colors.servicePillBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  timeText,
+                  style: const TextStyle(fontSize: 10.5, color: Colors.white),
+                ),
               ),
-              child: Text(
-                timeText,
-                style: const TextStyle(fontSize: 10.5, color: Colors.white),
-              ),
-            ),
           ],
         ),
       );
@@ -2645,6 +2854,43 @@ class _IosMessageRow extends StatelessWidget {
                     color: textColor,
                   ),
                 ),
+              if (translatedText != null && translatedText!.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Divider(
+                    height: 0.5,
+                    color: textColor.withValues(alpha: 0.22),
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.globe,
+                      size: 12,
+                      color: textColor.withValues(alpha: 0.65),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Translated',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: textColor.withValues(alpha: 0.65),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  translatedText!,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    height: 1.3,
+                    color: textColor,
+                  ),
+                ),
+              ],
               if (!isCompactPhotoOnly) ...[
                 const SizedBox(height: 3),
                 Row(

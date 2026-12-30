@@ -16,7 +16,7 @@ class TeleFastRepository extends ChangeNotifier {
 
   final TeleFastFfiService _ffi;
   StreamSubscription<Map<String, dynamic>>? _sub;
-  File? _nekoPrefsFile;
+  File? _tweaksPrefsFile;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -36,8 +36,8 @@ class TeleFastRepository extends ChangeNotifier {
   UserSettings _settings = const UserSettings();
   UserSettings get settings => _settings;
 
-  NekoSettings _neko = const NekoSettings();
-  NekoSettings get neko => _neko;
+  TeleFastTweaks _tweaks = const TeleFastTweaks();
+  TeleFastTweaks get tweaks => _tweaks;
 
   TeleFastThemeMode get themeMode => _settings.themeMode;
   AccentOverrideChoice get accentOverride => _settings.accentOverride;
@@ -131,12 +131,12 @@ class TeleFastRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Total unread chats badge count for the iOS bottom tab bar (respects Nekogram's ignoreMutedCount).
+  /// Total unread chats badge count for the bottom tab bar (respects ignoreMutedCount).
   int get totalUnreadBadgeCount {
     var count = 0;
     for (final d in _dialogs) {
       if (d.archived || d.unreadCount <= 0) continue;
-      if (_neko.ignoreMutedCount && d.muted) continue;
+      if (_tweaks.ignoreMutedCount && d.muted) continue;
       count += 1;
     }
     return count;
@@ -164,15 +164,15 @@ class TeleFastRepository extends ChangeNotifier {
         await Directory(p).create(recursive: true);
       }
 
-      _nekoPrefsFile = File('$configPath/neko_mobile.json');
-      if (await _nekoPrefsFile!.exists()) {
+      _tweaksPrefsFile = File('$configPath/telefast_tweaks.json');
+      if (await _tweaksPrefsFile!.exists()) {
         try {
-          final decoded = jsonDecode(await _nekoPrefsFile!.readAsString());
+          final decoded = jsonDecode(await _tweaksPrefsFile!.readAsString());
           if (decoded is Map<String, dynamic>) {
-            _neko = NekoSettings.fromJson(decoded);
+            _tweaks = TeleFastTweaks.fromJson(decoded);
           }
         } catch (_) {
-          // Keep default NekoSettings on corrupt JSON.
+          // Keep default TeleFastTweaks on corrupt JSON.
         }
       }
 
@@ -201,13 +201,79 @@ class TeleFastRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateNekoSettings(NekoSettings next) {
-    _neko = next;
-    final file = _nekoPrefsFile;
+  void updateTweaks(TeleFastTweaks next) {
+    _tweaks = next;
+    final file = _tweaksPrefsFile;
     if (file != null) {
       file.writeAsString(jsonEncode(next.toJson())).ignore();
     }
     notifyListeners();
+  }
+
+  /// Send a message's content directly to [toChatId] without a "Forwarded from" header.
+  void sendWithoutQuote(int toChatId, ChatMessage msg, {int? topicId}) {
+    final path = msg.media.localPath;
+    if (path != null && path.isNotEmpty && File(path).existsSync()) {
+      if (msg.media.isVoiceNote) {
+        sendVoiceNote(
+          toChatId,
+          path,
+          durationSecs: msg.media.durationSecs ?? 1,
+          topicId: topicId,
+        );
+      } else if (msg.media.isVideo) {
+        sendVideoNote(
+          toChatId,
+          path,
+          durationSecs: msg.media.durationSecs ?? 5,
+          roundMessage: msg.media.isRoundVideo,
+          caption: msg.text,
+          topicId: topicId,
+        );
+      } else {
+        sendAttachment(toChatId, path, caption: msg.text, topicId: topicId);
+      }
+      return;
+    }
+    if (msg.text.trim().isNotEmpty) {
+      sendText(toChatId, msg.text, topicId: topicId);
+    }
+  }
+
+  /// Lightweight inline message translator (no API key required).
+  Future<String?> translateText(String text, {String targetLang = 'es'}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
+        'client': 'gtx',
+        'sl': 'auto',
+        'tl': targetLang,
+        'dt': 't',
+        'q': trimmed,
+      });
+      final req = await client.getUrl(uri);
+      final res = await req.close();
+      if (res.statusCode != 200) return null;
+      final body = await res.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body);
+      if (decoded is List && decoded.isNotEmpty && decoded[0] is List) {
+        final buf = StringBuffer();
+        for (final seg in decoded[0] as List<dynamic>) {
+          if (seg is List && seg.isNotEmpty && seg[0] is String) {
+            buf.write(seg[0] as String);
+          }
+        }
+        final out = buf.toString().trim();
+        return out.isEmpty ? null : out;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   void setThemeMode(TeleFastThemeMode mode) =>

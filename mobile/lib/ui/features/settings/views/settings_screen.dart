@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -11,7 +14,7 @@ import '../../../core/widgets/avatar_view.dart';
 import '../../chats/views/drawer_modals.dart';
 import '../../conversation/views/conversation_screen.dart';
 
-/// Authentic Telegram iOS Grouped Settings screen + Nekogram Power Settings.
+/// Authentic Telegram iOS Grouped Settings screen + TeleFast Power Tweaks.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
@@ -30,7 +33,7 @@ class SettingsScreen extends StatelessWidget {
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
         final acc = repository.account;
-        final hidePhone = repository.neko.hidePhoneNumber;
+        final hidePhone = repository.tweaks.hidePhoneNumber;
 
         final phoneText = acc?.phone != null && acc!.phone!.isNotEmpty
             ? (hidePhone ? '+•• ••• ••• •••' : '+${acc.phone}')
@@ -41,7 +44,7 @@ class SettingsScreen extends StatelessWidget {
             '@${acc.username}',
         ].join(' · ');
 
-        final glassEnabled = repository.neko.transparentBars;
+        final glassEnabled = repository.tweaks.transparentBars;
         final topInset = MediaQuery.of(context).padding.top;
 
         return Scaffold(
@@ -140,7 +143,7 @@ class SettingsScreen extends StatelessWidget {
                         ),
                       ),
                     ],
-                    if (repository.neko.showIds) ...[
+                    if (repository.tweaks.showIds) ...[
                       const SizedBox(height: 3),
                       Center(
                         child: Text(
@@ -205,14 +208,14 @@ class SettingsScreen extends StatelessWidget {
                       _IosSettingsTile(
                         icon: CupertinoIcons.sparkles,
                         iconBg: const Color(0xFFAF52DE),
-                        title: 'Neko Settings',
-                        trailingText: 'Nekogram',
+                        title: 'TeleFast Tweaks',
+                        trailingText: 'Power',
                         showDivider: false,
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) =>
-                                  NekoSettingsScreen(repository: repository),
+                                  TeleFastTweaksScreen(repository: repository),
                             ),
                           );
                         },
@@ -290,7 +293,7 @@ class SettingsScreen extends StatelessWidget {
               ),
               const SizedBox(height: 20),
 
-              // Section 2: Appearance, Chat & Emoji, Neko Settings, Data & Storage
+              // Section 2: Appearance, Chat & Emoji, Data & Storage
               _IosSettingsGroup(
                 children: [
                   _IosSettingsTile(
@@ -394,7 +397,7 @@ class SettingsScreen extends StatelessWidget {
               const SizedBox(height: 16),
               Center(
                 child: Text(
-                  'TeleFast Mobile · Rust MTProto + SQLite WAL\niOS 26 Liquid Glass · Powered by Nekogram Tweaks',
+                  'TeleFast Mobile · Rust MTProto + SQLite WAL\niOS 26 Liquid Glass',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: colors.secondaryText),
                 ),
@@ -477,7 +480,7 @@ class AppearanceSettingsScreen extends StatelessWidget {
 
         return _LiquidSubpageScaffold(
           title: 'Appearance',
-          glassEnabled: repository.neko.transparentBars,
+          glassEnabled: repository.tweaks.transparentBars,
           children: [
               // Live iOS 26 Liquid Glass & Gradient Wallpaper Bubble Preview Card
               ClipRRect(
@@ -506,7 +509,7 @@ class AppearanceSettingsScreen extends StatelessWidget {
                                 color: colors.bubbleIncoming,
                                 outgoing: false,
                                 radius: s.bubbleCornerRadius,
-                                showTail: !repository.neko.disableBubbleTails,
+                                showTail: !repository.tweaks.disableBubbleTails,
                               ),
                               child: Padding(
                                 padding:
@@ -529,7 +532,7 @@ class AppearanceSettingsScreen extends StatelessWidget {
                                 color: colors.bubbleOutgoing,
                                 outgoing: true,
                                 radius: s.bubbleCornerRadius,
-                                showTail: !repository.neko.disableBubbleTails,
+                                showTail: !repository.tweaks.disableBubbleTails,
                               ),
                               child: Padding(
                                 padding:
@@ -739,7 +742,7 @@ class ChatEmojiSettingsScreen extends StatelessWidget {
 
         return _LiquidSubpageScaffold(
           title: 'Chat & Emoji',
-          glassEnabled: repository.neko.transparentBars,
+          glassEnabled: repository.tweaks.transparentBars,
           children: [
               _GroupHeader('EMOJI'),
               _IosSettingsGroup(
@@ -824,9 +827,9 @@ class ChatEmojiSettingsScreen extends StatelessWidget {
   }
 }
 
-/// Signature Nekogram power-user tweaks adapted cleanly to Telegram iOS design!
-class NekoSettingsScreen extends StatelessWidget {
-  const NekoSettingsScreen({super.key, required this.repository});
+/// TeleFast power-user tweaks adapted cleanly to iOS 26 Liquid Glass.
+class TeleFastTweaksScreen extends StatelessWidget {
+  const TeleFastTweaksScreen({super.key, required this.repository});
 
   final TeleFastRepository repository;
 
@@ -835,126 +838,261 @@ class NekoSettingsScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: repository,
       builder: (context, _) {
-        final n = repository.neko;
+        final t = repository.tweaks;
+        final colors = Theme.of(context).extension<TeleFastColors>()!;
 
         return _LiquidSubpageScaffold(
-          title: 'Neko Settings',
-          glassEnabled: n.transparentBars,
+          title: 'TeleFast Tweaks',
+          glassEnabled: t.transparentBars,
           children: [
-              _GroupHeader('GENERAL & PRIVACY'),
-              _IosSettingsGroup(
-                children: [
-                  _IosSwitchTile(
-                    title: 'Hide Phone Number',
-                    subtitle: 'Mask your phone number in Settings',
-                    value: n.hidePhoneNumber,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(hidePhoneNumber: v)),
+            _GroupHeader('GENERAL & PRIVACY'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'Hide Phone Number',
+                  subtitle: 'Mask your phone number in Settings',
+                  value: t.hidePhoneNumber,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(hidePhoneNumber: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Show Peer & Message IDs',
+                  subtitle: 'Display numeric Telegram IDs in Info & Menus',
+                  value: t.showIds,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(showIds: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Ignore Muted Count in Badges',
+                  subtitle: 'Only count unmuted chats on the Chats tab badge',
+                  value: t.ignoreMutedCount,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(ignoreMutedCount: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Ask Before Calling',
+                  subtitle: 'Show confirmation dialog before starting calls',
+                  value: t.askBeforeCall,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(askBeforeCall: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Confirm Voice & Video Notes',
+                  subtitle: 'Ask before sending recorded audio or video notes',
+                  value: t.confirmBeforeAvMessage,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(confirmBeforeAvMessage: v),
                   ),
-                  _IosSwitchTile(
-                    title: 'Show Peer & Message IDs',
-                    subtitle: 'Display numeric Telegram IDs in Info & Menus',
-                    value: n.showIds,
-                    onChanged: (v) =>
-                        repository.updateNekoSettings(n.copyWith(showIds: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Hide Keyboard on Chat Scroll',
+                  value: t.hideKeyboardOnScroll,
+                  showDivider: false,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(hideKeyboardOnScroll: v),
                   ),
-                  _IosSwitchTile(
-                    title: 'Ignore Muted Count in Badges',
-                    subtitle: 'Only count unmuted chats on the Chats tab badge',
-                    value: n.ignoreMutedCount,
-                    showDivider: false,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(ignoreMutedCount: v)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
 
-              _GroupHeader('CHAT INTERACTIONS'),
-              _IosSettingsGroup(
-                children: [
-                  _IosSwitchTile(
-                    title: 'Swipe Message to Reply',
-                    value: n.swipeToReply,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(swipeToReply: v)),
+            _GroupHeader('CHATS & GESTURES'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'Swipe Message to Reply',
+                  value: t.swipeToReply,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(swipeToReply: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Confirm Before Sending Sticker',
+                  subtitle: 'Prevent accidental taps in the sticker picker',
+                  value: t.confirmBeforeSendingSticker,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(confirmBeforeSendingSticker: v),
                   ),
-                  _IosSwitchTile(
-                    title: 'Confirm Before Sending Sticker',
-                    subtitle: 'Prevent accidental taps in the sticker picker',
-                    value: n.confirmBeforeSendingSticker,
-                    onChanged: (v) => repository.updateNekoSettings(
-                      n.copyWith(confirmBeforeSendingSticker: v),
-                    ),
+                ),
+                _IosSwitchTile(
+                  title: 'Hide Time on Stickers',
+                  value: t.hideTimeOnSticker,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(hideTimeOnSticker: v)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Sticker Size', style: TextStyle(fontSize: 15.5)),
+                      Text(
+                        '${t.stickerSize.round()} px',
+                        style: TextStyle(color: colors.secondaryText),
+                      ),
+                    ],
                   ),
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.hand_draw_fill,
-                    iconBg: const Color(0xFFAF52DE),
-                    title: 'Double-Tap Action',
-                    trailingText: n.doubleTapAction.label,
-                    showDivider: false,
-                    onTap: () {
-                      showCupertinoModalPopup<void>(
-                        context: context,
-                        builder: (ctx) => CupertinoActionSheet(
-                          title: const Text('Double-Tap on Message'),
-                          actions: [
-                            for (final action in NekoDoubleTapAction.values)
-                              CupertinoActionSheetAction(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  repository.updateNekoSettings(
-                                    n.copyWith(doubleTapAction: action),
-                                  );
-                                },
-                                child: Text(action.label),
-                              ),
-                          ],
-                          cancelButton: CupertinoActionSheetAction(
-                            isDefaultAction: true,
-                            onPressed: () => Navigator.pop(ctx),
-                            child: const Text('Cancel'),
-                          ),
+                ),
+                Slider(
+                  value: t.stickerSize,
+                  min: 100,
+                  max: 220,
+                  divisions: 12,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(stickerSize: v)),
+                ),
+                Divider(height: 0.5, indent: 16, color: colors.subtleBorder),
+                _IosSettingsTile(
+                  icon: CupertinoIcons.hand_draw_fill,
+                  iconBg: const Color(0xFFAF52DE),
+                  title: 'Double-Tap Action',
+                  trailingText: t.doubleTapAction.label,
+                  showDivider: false,
+                  onTap: () {
+                    showCupertinoModalPopup<void>(
+                      context: context,
+                      builder: (ctx) => CupertinoActionSheet(
+                        title: const Text('Double-Tap on Message'),
+                        actions: [
+                          for (final action in MessageDoubleTapAction.values)
+                            CupertinoActionSheetAction(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                repository.updateTweaks(
+                                  t.copyWith(doubleTapAction: action),
+                                );
+                              },
+                              child: Text(action.label),
+                            ),
+                        ],
+                        cancelButton: CupertinoActionSheetAction(
+                          isDefaultAction: true,
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Cancel'),
                         ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
 
-              _GroupHeader('INTERFACE TWEAKS'),
-              _IosSettingsGroup(
-                children: [
-                  _IosSwitchTile(
-                    title: 'iOS 26 Liquid Glass',
-                    subtitle:
-                        'Refractive floating glass headers, composer & tab bar',
-                    value: n.transparentBars,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(transparentBars: v)),
+            _GroupHeader('MESSAGE MENU ACTIONS'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'Inline Translate',
+                  subtitle: 'Translate messages directly inside the bubble',
+                  value: t.showTranslate,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(showTranslate: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Forward Without Quote',
+                  subtitle: 'Send content without the original sender header',
+                  value: t.showNoQuoteForward,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(showNoQuoteForward: v),
                   ),
-                  _IosSwitchTile(
-                    title: 'Show Folder Tabs on Top',
-                    value: n.showFoldersOnTop,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(showFoldersOnTop: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Save to Saved Messages',
+                  value: t.showSaveToSaved,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(showSaveToSaved: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Repeat Message (+1)',
+                  value: t.showRepeatMessage,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(showRepeatMessage: v),
                   ),
-                  _IosSwitchTile(
-                    title: 'Show Seconds in Timestamps',
-                    value: n.showSecondsInTime,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(showSecondsInTime: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Message Details Inspector',
+                  subtitle: 'Inspect IDs, timestamps, media size & MIME',
+                  value: t.showMessageDetails,
+                  showDivider: false,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(showMessageDetails: v),
                   ),
-                  _IosSwitchTile(
-                    title: 'Disable Bubble Tails',
-                    value: n.disableBubbleTails,
-                    showDivider: false,
-                    onChanged: (v) => repository
-                        .updateNekoSettings(n.copyWith(disableBubbleTails: v)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            _GroupHeader('INTERFACE & APPEARANCE'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'iOS 26 Liquid Glass',
+                  subtitle:
+                      'Refractive floating glass headers, composer & tab bar',
+                  value: t.transparentBars,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(transparentBars: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Show Folder Tabs on Top',
+                  value: t.showFoldersOnTop,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(showFoldersOnTop: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Hide "All Chats" Tab',
+                  value: t.hideAllChatsFolder,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(hideAllChatsFolder: v),
                   ),
-                ],
-              ),
+                ),
+                _IosSwitchTile(
+                  title: 'Show Seconds in Timestamps',
+                  value: t.showSecondsInTime,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(showSecondsInTime: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Disable Bubble Tails',
+                  value: t.disableBubbleTails,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(disableBubbleTails: v),
+                  ),
+                ),
+                _IosSwitchTile(
+                  title: 'Disable Number Rounding',
+                  subtitle: 'Show exact member/view counts (e.g. 184,200)',
+                  value: t.disableNumberRounding,
+                  showDivider: false,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(disableNumberRounding: v),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            _GroupHeader('CONFIGURATION BACKUP'),
+            _IosSettingsGroup(
+              children: [
+                _IosSettingsTile(
+                  icon: CupertinoIcons.doc_on_clipboard_fill,
+                  iconBg: const Color(0xFF007AFF),
+                  title: 'Copy Tweaks JSON',
+                  showChevron: false,
+                  showDivider: false,
+                  onTap: () {
+                    final pretty = const JsonEncoder.withIndent('  ')
+                        .convert(t.toJson());
+                    Clipboard.setData(ClipboardData(text: pretty));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('TeleFast Tweaks JSON copied'),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
           ],
         );
       },
@@ -974,7 +1112,7 @@ class DataStorageSettingsScreen extends StatelessWidget {
       builder: (context, _) {
         return _LiquidSubpageScaffold(
           title: 'Data and Storage',
-          glassEnabled: repository.neko.transparentBars,
+          glassEnabled: repository.tweaks.transparentBars,
           children: [
               _GroupHeader('AUTOMATIC MEDIA DOWNLOAD'),
               _IosSettingsGroup(
@@ -1032,7 +1170,7 @@ class _ActiveSessionsScreenState extends State<ActiveSessionsScreen> {
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
         final sessions = widget.repository.sessions;
-        final glassEnabled = widget.repository.neko.transparentBars;
+        final glassEnabled = widget.repository.tweaks.transparentBars;
         final topInset = MediaQuery.of(context).padding.top;
 
         return Scaffold(

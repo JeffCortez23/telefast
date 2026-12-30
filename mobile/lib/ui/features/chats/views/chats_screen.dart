@@ -91,7 +91,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
   }
 
   int _unreadCountForFolder(TeleFastRepository repo, ChatFolder? folder) {
-    final ignoreMuted = repo.neko.ignoreMutedCount;
+    final ignoreMuted = repo.tweaks.ignoreMutedCount;
     var total = 0;
     for (final d in repo.dialogs) {
       final matches = folder == null ? !d.archived : folder.matches(d);
@@ -220,7 +220,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
       context: context,
       builder: (ctx) => CupertinoActionSheet(
         title: Text(d.title),
-        message: widget.repository.neko.showIds
+        message: widget.repository.tweaks.showIds
             ? Text('Peer ID: ${d.peerId}')
             : null,
         actions: [
@@ -268,13 +268,13 @@ class _ChatsScreenState extends State<ChatsScreen> {
     final repo = widget.repository;
     final theme = Theme.of(context);
     final colors = theme.extension<TeleFastColors>()!;
-    final glass = repo.neko.transparentBars;
+    final glass = repo.tweaks.transparentBars;
     final filtered = _filteredDialogs(repo);
     final archivedDialogs = repo.dialogs.where((d) => d.archived).toList();
     final compact = repo.settings.compactChatList;
     final use24h = repo.settings.use24hTime;
     final showBadges = repo.settings.showUnreadBadges;
-    final showFolders = repo.neko.showFoldersOnTop &&
+    final showFolders = repo.tweaks.showFoldersOnTop &&
         repo.folders.isNotEmpty &&
         _selectedFolderId != -1;
     final showArchiveBanner = _selectedFolderId == null &&
@@ -712,13 +712,14 @@ class _ChatsScreenState extends State<ChatsScreen> {
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         children: [
-                          _IosFolderTextTab(
-                            label: 'All Chats',
-                            unreadCount: 0,
-                            selected: _selectedFolderId == null,
-                            onTap: () =>
-                                setState(() => _selectedFolderId = null),
-                          ),
+                          if (!repo.tweaks.hideAllChatsFolder)
+                            _IosFolderTextTab(
+                              label: 'All Chats',
+                              unreadCount: 0,
+                              selected: _selectedFolderId == null,
+                              onTap: () =>
+                                  setState(() => _selectedFolderId = null),
+                            ),
                           for (final folder in repo.folders)
                             _IosFolderTextTab(
                               label: folder.emoticon != null &&
