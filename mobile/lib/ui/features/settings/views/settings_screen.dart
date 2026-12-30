@@ -375,59 +375,74 @@ class AppearanceSettingsScreen extends StatelessWidget {
           title: 'Appearance',
           glassEnabled: repository.neko.transparentBars,
           children: [
-              // Live iOS Bubble Preview Card
+              // Live iOS 26 Liquid Glass & Gradient Wallpaper Bubble Preview Card
               ClipRRect(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(20),
                 child: Container(
-                  color: colors.chatBackground,
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: CustomPaint(
-                          painter: IosBubblePainter(
-                            color: colors.bubbleIncoming,
-                            outgoing: false,
-                            radius: s.bubbleCornerRadius,
-                            showTail: !repository.neko.disableBubbleTails,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(17, 8, 12, 8),
-                            child: Text(
-                              'TeleFast iOS + Rust looks ultra smooth! ⚡',
-                              style: TextStyle(
-                                fontSize: s.messageFontSize,
-                                color: colors.bubbleTextIncoming,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: colors.chatWallpaperGradient,
+                    ),
+                  ),
+                  child: CustomPaint(
+                    painter: s.showWallpaper
+                        ? DoodleWallpaperPainter(tint: colors.doodleTint)
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: CustomPaint(
+                              painter: IosBubblePainter(
+                                color: colors.bubbleIncoming,
+                                outgoing: false,
+                                radius: s.bubbleCornerRadius,
+                                showTail: !repository.neko.disableBubbleTails,
+                              ),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(17, 8, 12, 8),
+                                child: Text(
+                                  'TeleFast iOS 26 Liquid Glass looks crisp! ⚡',
+                                  style: TextStyle(
+                                    fontSize: s.messageFontSize,
+                                    color: colors.bubbleTextIncoming,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: CustomPaint(
-                          painter: IosBubblePainter(
-                            color: colors.bubbleOutgoing,
-                            outgoing: true,
-                            radius: s.bubbleCornerRadius,
-                            showTail: !repository.neko.disableBubbleTails,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 8, 17, 8),
-                            child: Text(
-                              '0% idle CPU & native MTProto 🦀',
-                              style: TextStyle(
-                                fontSize: s.messageFontSize,
-                                color: colors.bubbleTextOutgoing,
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: CustomPaint(
+                              painter: IosBubblePainter(
+                                color: colors.bubbleOutgoing,
+                                outgoing: true,
+                                radius: s.bubbleCornerRadius,
+                                showTail: !repository.neko.disableBubbleTails,
+                              ),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(12, 8, 17, 8),
+                                child: Text(
+                                  '0% idle CPU & native Rust MTProto 🦀',
+                                  style: TextStyle(
+                                    fontSize: s.messageFontSize,
+                                    color: colors.bubbleTextOutgoing,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -459,23 +474,59 @@ class AppearanceSettingsScreen extends StatelessWidget {
               _IosSettingsGroup(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
                     child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                      spacing: 12,
+                      runSpacing: 12,
                       children: [
                         for (final accent in AccentOverrideChoice.values)
-                          ChoiceChip(
-                            avatar: accent.argb != null
-                                ? CircleAvatar(
-                                    radius: 8,
-                                    backgroundColor: Color(accent.argb!),
-                                  )
-                                : null,
-                            label: Text(accent.label),
-                            selected: s.accentOverride == accent,
-                            onSelected: (_) =>
-                                repository.setAccentOverride(accent),
+                          GestureDetector(
+                            onTap: () => repository.setAccentOverride(accent),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: accent.argb != null
+                                        ? Color(accent.argb!)
+                                        : theme.colorScheme.primary,
+                                    border: Border.all(
+                                      color: s.accentOverride == accent
+                                          ? theme.colorScheme.onSurface
+                                          : Colors.transparent,
+                                      width: 2.4,
+                                    ),
+                                  ),
+                                  child: s.accentOverride == accent
+                                      ? const Icon(
+                                          CupertinoIcons.checkmark_alt,
+                                          size: 18,
+                                          color: Colors.white,
+                                        )
+                                      : null,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  accent.label,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: s.accentOverride == accent
+                                        ? theme.colorScheme.onSurface
+                                        : colors.secondaryText,
+                                    fontWeight: s.accentOverride == accent
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                       ],
                     ),

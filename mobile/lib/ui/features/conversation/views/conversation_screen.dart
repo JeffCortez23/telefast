@@ -791,14 +791,32 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             : 'last seen recently';
 
         final topInset = MediaQuery.of(context).padding.top;
+        final bottomInset = MediaQuery.of(context).padding.bottom;
         final glass = neko.transparentBars;
         final hasPinned = pinned != null && widget.topicId == null;
         final listTopPadding = topInset + 64 + (hasPinned ? 48 : 0);
+        final listBottomPadding =
+            (_showPicker ? 72.0 : bottomInset + 78.0) +
+                (_replyingTo != null || _editingMessage != null ? 54.0 : 0.0);
 
         return Scaffold(
           backgroundColor: colors.chatBackground,
           body: Stack(
             children: [
+              // Luminous Telegram iOS 26 multi-stop gradient wallpaper so floating Liquid Glass refracts real color & depth
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: colors.chatWallpaperGradient,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               if (settings.showWallpaper)
                 Positioned.fill(
                   child: IgnorePointer(
@@ -835,7 +853,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                     8,
                                     listTopPadding,
                                     8,
-                                    14,
+                                    listBottomPadding,
                                   ),
                                   itemCount: messages.length,
                                   itemBuilder: (context, revIndex) {
@@ -982,7 +1000,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                           if (_showScrollToBottom)
                             Positioned(
                               right: 14,
-                              bottom: 12,
+                              bottom: listBottomPadding + 6,
                               child: LiquidGlassButton(
                                 enabled: glass,
                                 height: 42,
@@ -995,13 +1013,21 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                 ),
                               ),
                             ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: _selectMode
+                                ? _buildMultiSelectBar(
+                                    theme,
+                                    colors,
+                                    allMessages,
+                                  )
+                                : _buildIosComposer(theme, colors, glass),
+                          ),
                         ],
                       ),
                     ),
-                    if (_selectMode)
-                      _buildMultiSelectBar(theme, colors, allMessages)
-                    else
-                      _buildIosComposer(theme, colors, glass),
                     if (_showPicker && !_selectMode)
                       EmojiStickerPicker(
                         repository: repo,
@@ -1062,8 +1088,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                   children: [
                                     Icon(
                                       CupertinoIcons.back,
-                                      color: theme.colorScheme.primary,
-                                      size: 21,
+                                      color: theme.colorScheme.onSurface,
+                                      size: 20,
                                     ),
                                     if (totalUnread > 0) ...[
                                       const SizedBox(width: 2),
@@ -1073,8 +1099,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                             : '$totalUnread',
                                         style: TextStyle(
                                           fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: theme.colorScheme.primary,
+                                          fontWeight: FontWeight.w600,
+                                          color: theme.colorScheme.onSurface,
                                         ),
                                       ),
                                     ],
@@ -1628,23 +1654,23 @@ class _ServicePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Center(
         child: LiquidGlassSurface(
           enabled: glassEnabled,
           borderRadius: BorderRadius.circular(14),
-          blurSigma: 18,
+          blurSigma: 20,
           elevated: false,
-          tintColor: colors.servicePillBg,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Text(
             text,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: Colors.white,
+              color: isDark ? Colors.white : const Color(0xFF1C2430),
             ),
           ),
         ),

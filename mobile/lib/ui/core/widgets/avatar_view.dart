@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 const List<Color> _avatarPalette = [
@@ -21,7 +22,7 @@ String avatarInitials(String title) {
   final parts = title
       .trim()
       .split(RegExp(r'\s+'))
-      .where((p) => p.isNotEmpty)
+      .where((p) => p.isNotEmpty && RegExp(r'[A-Za-z0-9\u00C0-\u024F]').hasMatch(p))
       .toList();
   if (parts.isEmpty) return '?';
   if (parts.length == 1) {
@@ -51,6 +52,26 @@ class AvatarView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (title.trim().toLowerCase() == 'saved messages') {
+      return Container(
+        width: radius * 2,
+        height: radius * 2,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF42B5FF), Color(0xFF1D8BFF)],
+          ),
+        ),
+        child: Icon(
+          CupertinoIcons.bookmark_fill,
+          color: Colors.white,
+          size: radius * 0.92,
+        ),
+      );
+    }
+
     final file = (avatarPath != null && avatarPath!.isNotEmpty)
         ? File(avatarPath!)
         : null;

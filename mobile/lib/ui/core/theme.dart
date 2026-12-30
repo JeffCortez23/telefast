@@ -7,6 +7,7 @@ import '../../domain/models/telefast_models.dart';
 class TeleFastColors extends ThemeExtension<TeleFastColors> {
   const TeleFastColors({
     required this.chatBackground,
+    required this.chatWallpaperGradient,
     required this.bubbleIncoming,
     required this.bubbleOutgoing,
     required this.bubbleTextIncoming,
@@ -22,6 +23,7 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
   });
 
   final Color chatBackground;
+  final List<Color> chatWallpaperGradient;
   final Color bubbleIncoming;
   final Color bubbleOutgoing;
   final Color bubbleTextIncoming;
@@ -38,6 +40,7 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
   @override
   TeleFastColors copyWith({
     Color? chatBackground,
+    List<Color>? chatWallpaperGradient,
     Color? bubbleIncoming,
     Color? bubbleOutgoing,
     Color? bubbleTextIncoming,
@@ -53,6 +56,8 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
   }) {
     return TeleFastColors(
       chatBackground: chatBackground ?? this.chatBackground,
+      chatWallpaperGradient:
+          chatWallpaperGradient ?? this.chatWallpaperGradient,
       bubbleIncoming: bubbleIncoming ?? this.bubbleIncoming,
       bubbleOutgoing: bubbleOutgoing ?? this.bubbleOutgoing,
       bubbleTextIncoming: bubbleTextIncoming ?? this.bubbleTextIncoming,
@@ -71,8 +76,16 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
   @override
   TeleFastColors lerp(ThemeExtension<TeleFastColors>? other, double t) {
     if (other is! TeleFastColors) return this;
+    final len = math.min(
+      chatWallpaperGradient.length,
+      other.chatWallpaperGradient.length,
+    );
     return TeleFastColors(
       chatBackground: Color.lerp(chatBackground, other.chatBackground, t)!,
+      chatWallpaperGradient: [
+        for (var i = 0; i < len; i++)
+          Color.lerp(chatWallpaperGradient[i], other.chatWallpaperGradient[i], t)!,
+      ],
       bubbleIncoming: Color.lerp(bubbleIncoming, other.bubbleIncoming, t)!,
       bubbleOutgoing: Color.lerp(bubbleOutgoing, other.bubbleOutgoing, t)!,
       bubbleTextIncoming: Color.lerp(
@@ -144,15 +157,21 @@ ThemeData buildTeleFastTheme(
         ),
         extensions: [
           TeleFastColors(
-            chatBackground: const Color(0xFF000000),
-            bubbleIncoming: const Color(0xFF1F1F21),
+            chatBackground: const Color(0xFF060910),
+            chatWallpaperGradient: const [
+              Color(0xFF060A14),
+              Color(0xFF0E1A2E),
+              Color(0xFF0A1426),
+              Color(0xFF05070D),
+            ],
+            bubbleIncoming: const Color(0xFF1F2229),
             bubbleOutgoing: outgoing,
             bubbleTextIncoming: Colors.white,
             bubbleTextOutgoing: Colors.white,
             servicePillBg: const Color(0xB31C1C1E),
             secondaryText: const Color(0xFF8E8E93),
             subtleBorder: const Color(0xFF2C2C2E),
-            doodleTint: Colors.white.withValues(alpha: 0.04),
+            doodleTint: Colors.white.withValues(alpha: 0.055),
             iosGroupedBg: const Color(0xFF000000),
             iosCardBg: const Color(0xFF1C1C1E),
             iosBarBg: const Color(0xCC161618),
@@ -190,6 +209,12 @@ ThemeData buildTeleFastTheme(
         extensions: [
           TeleFastColors(
             chatBackground: const Color(0xFF0E1621),
+            chatWallpaperGradient: const [
+              Color(0xFF0D1B2A),
+              Color(0xFF162C46),
+              Color(0xFF102236),
+              Color(0xFF0C1726),
+            ],
             bubbleIncoming: const Color(0xFF182533),
             bubbleOutgoing: outgoing,
             bubbleTextIncoming: const Color(0xFFF5F7FA),
@@ -197,7 +222,7 @@ ThemeData buildTeleFastTheme(
             servicePillBg: const Color(0xB81C2733),
             secondaryText: const Color(0xFF7F91A4),
             subtleBorder: const Color(0xFF24303F),
-            doodleTint: Colors.white.withValues(alpha: 0.042),
+            doodleTint: Colors.white.withValues(alpha: 0.055),
             iosGroupedBg: const Color(0xFF131B26),
             iosCardBg: const Color(0xFF1C2733),
             iosBarBg: const Color(0xCC18222D),
@@ -231,7 +256,13 @@ ThemeData buildTeleFastTheme(
         ),
         extensions: [
           TeleFastColors(
-            chatBackground: const Color(0xFFDCE5EE),
+            chatBackground: const Color(0xFFDCEBE2),
+            chatWallpaperGradient: const [
+              Color(0xFFD8EED9),
+              Color(0xFFCDE5F0),
+              Color(0xFFD9ECDD),
+              Color(0xFFE7F2D4),
+            ],
             bubbleIncoming: Colors.white,
             bubbleOutgoing: outgoing,
             bubbleTextIncoming: const Color(0xFF000000),
@@ -239,7 +270,7 @@ ThemeData buildTeleFastTheme(
             servicePillBg: const Color(0xB39EB2C5),
             secondaryText: const Color(0xFF8E8E93),
             subtleBorder: const Color(0xFFD1D1D6),
-            doodleTint: Colors.black.withValues(alpha: 0.045),
+            doodleTint: const Color(0xFF3E7A5B).withValues(alpha: 0.11),
             iosGroupedBg: const Color(0xFFF2F2F7),
             iosCardBg: Colors.white,
             iosBarBg: const Color(0xD9F7F7F8),

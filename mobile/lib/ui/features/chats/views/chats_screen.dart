@@ -283,7 +283,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
         archivedDialogs.isNotEmpty;
 
     final topInset = MediaQuery.of(context).padding.top;
-    final headerHeight = topInset + 106 + (showFolders ? 42 : 0);
+    final headerHeight = topInset + 108 + (showFolders ? 48 : 0);
 
     return Scaffold(
       body: Stack(
@@ -517,42 +517,38 @@ class _ChatsScreenState extends State<ChatsScreen> {
                             child: Text(
                               _editMode ? 'Done' : 'Edit',
                               style: TextStyle(
-                                color: theme.colorScheme.primary,
+                                color: _editMode
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurface,
                                 fontSize: 15,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),
-                        LiquidGlassSurface(
-                          enabled: glass,
-                          borderRadius: BorderRadius.circular(20),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 9,
-                          ),
-                          child: Text(
-                            _selectedFolderId == -1
-                                ? 'Archived'
-                                : _editMode && _selectedForEdit.isNotEmpty
-                                    ? '${_selectedForEdit.length} Selected'
-                                    : 'Chats',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.2,
-                            ),
+                        Text(
+                          _selectedFolderId == -1
+                              ? 'Archived'
+                              : _editMode && _selectedForEdit.isNotEmpty
+                                  ? '${_selectedForEdit.length} Selected'
+                                  : 'Chats',
+                          style: const TextStyle(
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
                           ),
                         ),
                         if (_editMode && _selectedForEdit.isNotEmpty)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          LiquidGlassGroupedPill(
+                            enabled: glass,
+                            height: 40,
                             children: [
-                              LiquidGlassButton(
-                                enabled: glass,
-                                height: 40,
-                                minWidth: 40,
+                              IconButton(
                                 padding: EdgeInsets.zero,
-                                onTap: () {
+                                constraints: const BoxConstraints(
+                                  minWidth: 38,
+                                  minHeight: 38,
+                                ),
+                                onPressed: () {
                                   for (final id in _selectedForEdit) {
                                     repo.markAsRead(id);
                                   }
@@ -561,19 +557,19 @@ class _ChatsScreenState extends State<ChatsScreen> {
                                     _selectedForEdit.clear();
                                   });
                                 },
-                                child: Icon(
+                                icon: Icon(
                                   CupertinoIcons.checkmark_alt,
                                   color: theme.colorScheme.primary,
-                                  size: 20,
+                                  size: 19,
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              LiquidGlassButton(
-                                enabled: glass,
-                                height: 40,
-                                minWidth: 40,
+                              IconButton(
                                 padding: EdgeInsets.zero,
-                                onTap: () {
+                                constraints: const BoxConstraints(
+                                  minWidth: 38,
+                                  minHeight: 38,
+                                ),
+                                onPressed: () {
                                   for (final id in _selectedForEdit) {
                                     repo.toggleArchiveDialog(id, true);
                                   }
@@ -582,142 +578,146 @@ class _ChatsScreenState extends State<ChatsScreen> {
                                     _selectedForEdit.clear();
                                   });
                                 },
-                                child: Icon(
+                                icon: Icon(
                                   CupertinoIcons.archivebox,
                                   color: theme.colorScheme.primary,
-                                  size: 19,
+                                  size: 18,
                                 ),
                               ),
                             ],
                           )
                         else
-                          LiquidGlassButton(
+                          LiquidGlassGroupedPill(
                             enabled: glass,
                             height: 40,
-                            minWidth: 40,
-                            padding: EdgeInsets.zero,
-                            onTap: _showComposeSheet,
-                            child: Icon(
-                              CupertinoIcons.square_pencil,
-                              color: theme.colorScheme.primary,
-                              size: 20,
-                            ),
+                            children: [
+                              IconButton(
+                                tooltip: 'Unread filter',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 38,
+                                  minHeight: 38,
+                                ),
+                                onPressed: () =>
+                                    setState(() => _unreadOnly = !_unreadOnly),
+                                icon: Icon(
+                                  _unreadOnly
+                                      ? CupertinoIcons.line_horizontal_3_decrease_circle_fill
+                                      : CupertinoIcons.line_horizontal_3_decrease_circle,
+                                  color: _unreadOnly
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurface,
+                                  size: 20,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'New Message',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 38,
+                                  minHeight: 38,
+                                ),
+                                onPressed: _showComposeSheet,
+                                icon: Icon(
+                                  CupertinoIcons.square_pencil,
+                                  color: theme.colorScheme.onSurface,
+                                  size: 19.5,
+                                ),
+                              ),
+                            ],
                           ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 10),
 
-                  // Floating Liquid Glass Search Capsule + Unread Orb
+                  // Floating Liquid Glass Search Capsule
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: LiquidGlassSurface(
-                            enabled: glass,
-                            borderRadius: BorderRadius.circular(20),
-                            blurSigma: 24,
-                            elevated: false,
-                            child: SizedBox(
-                              height: 38,
-                              child: TextField(
-                                controller: _searchController,
-                                onChanged: (v) => setState(() => _query = v),
-                                style: const TextStyle(fontSize: 15),
-                                decoration: InputDecoration(
-                                  hintText: 'Search',
-                                  hintStyle: TextStyle(
-                                    color: colors.secondaryText,
-                                    fontSize: 15,
-                                  ),
-                                  prefixIcon: Icon(
-                                    CupertinoIcons.search,
-                                    size: 17,
-                                    color: colors.secondaryText,
-                                  ),
-                                  prefixIconConstraints:
-                                      const BoxConstraints(minWidth: 36),
-                                  suffixIcon: _query.isNotEmpty
-                                      ? IconButton(
-                                          padding: EdgeInsets.zero,
-                                          icon: Icon(
-                                            CupertinoIcons.clear_circled_solid,
-                                            size: 17,
-                                            color: colors.secondaryText,
-                                          ),
-                                          onPressed: () {
-                                            _searchController.clear();
-                                            setState(() => _query = '');
-                                          },
-                                        )
-                                      : null,
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding:
-                                      const EdgeInsets.symmetric(vertical: 9),
-                                ),
-                              ),
+                    child: LiquidGlassSurface(
+                      enabled: glass,
+                      borderRadius: BorderRadius.circular(20),
+                      blurSigma: 26,
+                      elevated: false,
+                      child: SizedBox(
+                        height: 38,
+                        child: TextField(
+                          controller: _searchController,
+                          onChanged: (v) => setState(() => _query = v),
+                          style: const TextStyle(fontSize: 15),
+                          decoration: InputDecoration(
+                            hintText: 'Search',
+                            hintStyle: TextStyle(
+                              color: colors.secondaryText,
+                              fontSize: 15,
                             ),
+                            prefixIcon: Icon(
+                              CupertinoIcons.search,
+                              size: 17,
+                              color: colors.secondaryText,
+                            ),
+                            prefixIconConstraints:
+                                const BoxConstraints(minWidth: 36),
+                            suffixIcon: _query.isNotEmpty
+                                ? IconButton(
+                                    padding: EdgeInsets.zero,
+                                    icon: Icon(
+                                      CupertinoIcons.clear_circled_solid,
+                                      size: 17,
+                                      color: colors.secondaryText,
+                                    ),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _query = '');
+                                    },
+                                  )
+                                : null,
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 9),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        LiquidGlassButton(
-                          enabled: glass,
-                          height: 38,
-                          minWidth: 38,
-                          padding: EdgeInsets.zero,
-                          tintColor: _unreadOnly
-                              ? theme.colorScheme.primary.withValues(alpha: 0.88)
-                              : null,
-                          onTap: () =>
-                              setState(() => _unreadOnly = !_unreadOnly),
-                          child: Icon(
-                            CupertinoIcons.line_horizontal_3_decrease,
-                            size: 17,
-                            color: _unreadOnly
-                                ? theme.colorScheme.onPrimary
-                                : colors.secondaryText,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
 
-                  // Liquid Glass Folder Pills
+                  // Authentic Telegram iOS 26 Unified Liquid Glass Folder Strip
                   if (showFolders) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 34,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        children: [
-                          _LiquidFolderPill(
-                            label: 'All',
-                            unreadCount: showBadges
-                                ? _unreadCountForFolder(repo, null)
-                                : 0,
-                            selected: _selectedFolderId == null,
-                            glassEnabled: glass,
-                            onTap: () =>
-                                setState(() => _selectedFolderId = null),
-                          ),
-                          for (final folder in repo.folders)
-                            _LiquidFolderPill(
-                              label: folder.emoticon != null &&
-                                      folder.emoticon!.isNotEmpty
-                                  ? '${folder.emoticon} ${folder.title}'
-                                  : folder.title,
-                              unreadCount: showBadges
-                                  ? _unreadCountForFolder(repo, folder)
+                    const SizedBox(height: 9),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: LiquidGlassFolderStrip(
+                          glassEnabled: glass,
+                          tabs: [
+                            LiquidFolderTabSpec(
+                              label: 'All',
+                              selected: _selectedFolderId == null,
+                              badgeCount: showBadges
+                                  ? _unreadCountForFolder(repo, null)
                                   : 0,
-                              selected: _selectedFolderId == folder.id,
-                              glassEnabled: glass,
                               onTap: () =>
-                                  setState(() => _selectedFolderId = folder.id),
+                                  setState(() => _selectedFolderId = null),
                             ),
-                        ],
+                            for (final folder in repo.folders)
+                              LiquidFolderTabSpec(
+                                label: folder.emoticon != null &&
+                                        folder.emoticon!.isNotEmpty
+                                    ? '${folder.emoticon} ${folder.title}'
+                                    : folder.title,
+                                selected: _selectedFolderId == folder.id,
+                                badgeCount: showBadges
+                                    ? _unreadCountForFolder(repo, folder)
+                                    : 0,
+                                badgeAccent: _selectedFolderId == folder.id ||
+                                    folder.title.toLowerCase() == 'work',
+                                onTap: () =>
+                                    setState(() => _selectedFolderId = folder.id),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -726,77 +726,6 @@ class _ChatsScreenState extends State<ChatsScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _LiquidFolderPill extends StatelessWidget {
-  const _LiquidFolderPill({
-    required this.label,
-    required this.unreadCount,
-    required this.selected,
-    required this.glassEnabled,
-    required this.onTap,
-  });
-
-  final String label;
-  final int unreadCount;
-  final bool selected;
-  final bool glassEnabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.extension<TeleFastColors>()!;
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: LiquidGlassButton(
-        enabled: glassEnabled,
-        height: 32,
-        minWidth: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        tintColor: selected
-            ? theme.colorScheme.primary.withValues(alpha: 0.85)
-            : null,
-        onTap: onTap,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected
-                    ? theme.colorScheme.onPrimary
-                    : theme.colorScheme.onSurface,
-              ),
-            ),
-            if (unreadCount > 0) ...[
-              const SizedBox(width: 5),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 5.5, vertical: 0.5),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? theme.colorScheme.onPrimary.withValues(alpha: 0.24)
-                      : colors.secondaryText.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  unreadCount > 99 ? '99+' : '$unreadCount',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? theme.colorScheme.onPrimary : Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }

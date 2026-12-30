@@ -35,14 +35,16 @@ TeleFast combines a **shared Rust (`telefast-core`) MTProto + SQLite WAL engine*
 
 <table>
   <tr>
-    <td align="center"><strong>Chats &amp; Folders (Liquid Glass)</strong></td>
-    <td align="center"><strong>Active Chat &amp; Floating Composer</strong></td>
+    <td align="center"><strong>Chats &amp; Folders</strong></td>
+    <td align="center"><strong>Chat (Night Liquid Glass)</strong></td>
+    <td align="center"><strong>Chat (Day Liquid Glass)</strong></td>
     <td align="center"><strong>Settings &amp; Neko Tweaks</strong></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/mobile-chats.png" alt="TeleFast Mobile Chats Liquid Glass" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/mobile-chat.png" alt="TeleFast Mobile Conversation Liquid Glass" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/mobile-settings.png" alt="TeleFast Mobile Settings Liquid Glass" width="260" /></td>
+    <td align="center"><img src="docs/screenshots/mobile-chats.png" alt="TeleFast Mobile Chats Liquid Glass" width="210" /></td>
+    <td align="center"><img src="docs/screenshots/mobile-chat.png" alt="TeleFast Mobile Conversation Night Liquid Glass" width="210" /></td>
+    <td align="center"><img src="docs/screenshots/mobile-chat-light.png" alt="TeleFast Mobile Conversation Day Liquid Glass" width="210" /></td>
+    <td align="center"><img src="docs/screenshots/mobile-settings.png" alt="TeleFast Mobile Settings Liquid Glass" width="210" /></td>
   </tr>
 </table>
 

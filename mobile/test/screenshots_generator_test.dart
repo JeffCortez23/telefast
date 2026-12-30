@@ -515,7 +515,46 @@ void main() {
         '../docs/screenshots/mobile-chat.png',
       );
 
-      // 3) Settings Screen inside IosTabShell (with Liquid Glass Tab Bar morphed onto Settings!)
+      // 3) Active Conversation Screen — iOS Day (Light Liquid Glass matching Figma iOS 26 kit)
+      final lightBase = buildTeleFastTheme(
+        TeleFastThemeMode.light,
+        accentOverride: AccentOverrideChoice.themeDefault,
+        platformBrightness: Brightness.light,
+      );
+      final lightTheme = lightBase.copyWith(
+        textTheme: _applyFonts(lightBase.textTheme),
+      );
+      final lightChatKey = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: lightChatKey,
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: logicalSize,
+              devicePixelRatio: 2.5,
+              padding: EdgeInsets.only(top: 18, bottom: 12),
+            ),
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: lightTheme,
+              home: DefaultTextStyle.merge(
+                style: const TextStyle(
+                  fontFamily: 'Roboto',
+                  fontFamilyFallback: ['NotoColorEmoji'],
+                ),
+                child: ConversationScreen(repository: repo, chatId: 201),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _captureToFile(
+        tester,
+        lightChatKey,
+        '../docs/screenshots/mobile-chat-light.png',
+      );
+
+      // 4) Settings Screen inside IosTabShell (with Liquid Glass Tab Bar morphed onto Settings!)
       final settingsKey = GlobalKey();
       await tester.pumpWidget(
         wrap(settingsKey, IosTabShell(repository: repo)),
