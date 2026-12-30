@@ -1471,27 +1471,26 @@ class _ConversationScreenState extends State<ConversationScreen> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                LiquidGlassButton(
-                  enabled: transparentBars,
-                  height: 42,
-                  minWidth: 42,
-                  padding: EdgeInsets.zero,
-                  onTap: _pickAndSendAttachment,
-                  child: Icon(
-                    CupertinoIcons.paperclip,
-                    color: colors.secondaryText,
-                    size: 21,
-                  ),
-                ),
-                const SizedBox(width: 8),
+                // Unified Telegram iOS 26 Liquid Glass Input Capsule (`[📎 Message 😊]`)
                 Expanded(
                   child: LiquidGlassSurface(
                     enabled: transparentBars,
                     borderRadius: BorderRadius.circular(22),
-                    blurSigma: 26,
+                    blurSigma: 28,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
+                        IconButton(
+                          tooltip: 'Attach file',
+                          padding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
+                          constraints: const BoxConstraints(),
+                          icon: Icon(
+                            CupertinoIcons.paperclip,
+                            color: colors.secondaryText,
+                            size: 20.5,
+                          ),
+                          onPressed: _pickAndSendAttachment,
+                        ),
                         Expanded(
                           child: TextField(
                             controller: _composerController,
@@ -1514,7 +1513,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                               ),
                               isDense: true,
                               contentPadding: const EdgeInsets.fromLTRB(
-                                15,
+                                6,
                                 10,
                                 4,
                                 10,
@@ -1526,7 +1525,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                         ),
                         IconButton(
                           tooltip: 'Emoji & Stickers',
-                          padding: const EdgeInsets.all(8),
+                          padding: const EdgeInsets.fromLTRB(4, 9, 10, 9),
                           constraints: const BoxConstraints(),
                           icon: Icon(
                             _showPicker

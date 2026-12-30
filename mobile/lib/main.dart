@@ -66,7 +66,9 @@ class _TeleFastMobileAppState extends State<TeleFastMobileApp> {
       listenable: _repo,
       builder: (context, _) {
         final isAuthorized = _repo.authState is AuthAuthorized ||
-            (_repo.account != null && _repo.dialogs.isNotEmpty);
+            (_repo.authState is AuthConnecting &&
+                _repo.account != null &&
+                _repo.dialogs.isNotEmpty);
 
         return MaterialApp(
           title: 'TeleFast',

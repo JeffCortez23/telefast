@@ -1,12 +1,20 @@
+import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
+import '../../../../domain/models/telefast_models.dart';
+import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 
+/// Authentic Telegram iOS 26 Full-Bleed Hero Contact / Chat Profile Screen:
+/// edge-to-edge hero avatar banner, floating Liquid Glass `<` & `Edit` pills,
+/// 5 circular frosted-glass action orbs (`call`, `video`, `mute`, `search`, `more`),
+/// rounded info card (`mobile`, `username`, `ID`), and tabbed Shared Media strip.
 class ChatInfoScreen extends StatefulWidget {
   const ChatInfoScreen({
     super.key,
@@ -24,6 +32,10 @@ class ChatInfoScreen extends StatefulWidget {
 }
 
 class _ChatInfoScreenState extends State<ChatInfoScreen> {
+  int _selectedMediaTab = 0;
+
+  static const _mediaTabs = ['Media', 'Files', 'Voice', 'Links', 'Stickers'];
+
   @override
   void initState() {
     super.initState();
@@ -40,6 +52,50 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     }
   }
 
+  void _showMoreActions(DialogSummary? d) {
+    if (d == null) return;
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(d.title),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.repository.togglePinDialog(d.peerId, !d.pinned);
+            },
+            child: Text(d.pinned ? 'Unpin Chat' : 'Pin Chat'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.repository.toggleArchiveDialog(d.peerId, !d.archived);
+            },
+            child: Text(d.archived ? 'Unarchive Chat' : 'Archive Chat'),
+          ),
+          if (d.username != null && d.username!.isNotEmpty)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Clipboard.setData(
+                  ClipboardData(text: 'https://t.me/${d.username}'),
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Profile link copied')),
+                );
+              },
+              child: const Text('Copy Link'),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -47,243 +103,614 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
       builder: (context, _) {
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
+        final glass = widget.repository.neko.transparentBars;
         final d = widget.repository.dialogById(widget.chatId);
         final links = widget.repository.sharedLinksFor(widget.chatId);
+        final messages = widget.repository.messagesFor(widget.chatId);
         final showIds = widget.repository.neko.showIds;
+        final topInset = MediaQuery.of(context).padding.top;
+
+        final hasAvatar = d?.hasExistingAvatar ?? false;
+        final baseColor = avatarColorForPeer(widget.chatId);
+
+        final mediaItems = messages
+            .where((m) =>
+                m.media.isPhoto || m.media.isVideo || m.media.isImageDocument)
+            .toList()
+            .reversed
+            .toList();
+        final fileItems = messages
+            .where(
+              (m) =>
+                  m.media.kind == 'Document' && !m.media.isImageDocument,
+            )
+            .toList()
+            .reversed
+            .toList();
+        final voiceItems = messages
+            .where(
+              (m) =>
+                  m.media.kind == 'Voice' || m.media.kind == 'Audio',
+            )
+            .toList()
+            .reversed
+            .toList();
+        final stickerItems = messages
+            .where((m) => m.media.isSticker)
+            .toList()
+            .reversed
+            .toList();
+
+        final subtitle = d?.online == true
+            ? 'online'
+            : d?.membersCount != null
+                ? '${d!.membersCount} members'
+                : 'last seen recently';
 
         return Scaffold(
           backgroundColor: colors.iosGroupedBg,
-          appBar: AppBar(
-            title: const Text(
-              'Info',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-            ),
-          ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-            children: [
-              Center(
-                child: Column(
-                  children: [
-                    AvatarView(
-                      peerId: widget.chatId,
-                      title: d?.title ?? 'Chat',
-                      avatarPath: d?.avatarPath,
-                      radius: 46,
-                      online: d?.online ?? false,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      d?.title ?? 'Chat',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      d?.online == true
-                          ? 'online'
-                          : d?.membersCount != null
-                              ? '${d!.membersCount} members'
-                              : (d?.username != null && d!.username!.isNotEmpty)
-                                  ? '@${d.username}'
-                                  : 'last seen recently',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: d?.online == true
-                            ? theme.colorScheme.primary
-                            : colors.secondaryText,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // Telegram iOS 4 Action Pills
-              if (d != null)
-                Row(
-                  children: [
-                    _IosActionPill(
-                      icon: d.muted
-                          ? CupertinoIcons.bell_fill
-                          : CupertinoIcons.bell_slash_fill,
-                      label: d.muted ? 'Unmute' : 'Mute',
-                      onTap: () => widget.repository
-                          .toggleMuteDialog(d.peerId, !d.muted),
-                    ),
-                    const SizedBox(width: 8),
-                    _IosActionPill(
-                      icon: CupertinoIcons.search,
-                      label: 'Search',
-                      onTap: widget.onStartSearch ?? () => Navigator.pop(context),
-                    ),
-                    const SizedBox(width: 8),
-                    _IosActionPill(
-                      icon: d.pinned
-                          ? CupertinoIcons.pin_slash_fill
-                          : CupertinoIcons.pin_fill,
-                      label: d.pinned ? 'Unpin' : 'Pin',
-                      onTap: () => widget.repository
-                          .togglePinDialog(d.peerId, !d.pinned),
-                    ),
-                    const SizedBox(width: 8),
-                    _IosActionPill(
-                      icon: d.archived
-                          ? CupertinoIcons.tray_arrow_up_fill
-                          : CupertinoIcons.archivebox_fill,
-                      label: d.archived ? 'Unarch' : 'Archive',
-                      onTap: () => widget.repository
-                          .toggleArchiveDialog(d.peerId, !d.archived),
-                    ),
-                  ],
-                ),
-
-              const SizedBox(height: 18),
-
-              // iOS Grouped Metadata Card (Username & Nekogram Peer ID)
-              if ((d?.username != null && d!.username!.isNotEmpty) || showIds)
-                Container(
-                  decoration: BoxDecoration(
-                    color: colors.iosCardBg,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
+          body: CustomScrollView(
+            slivers: [
+              // Edge-to-edge Full-Bleed Hero Header with 5 Frosted Glass Action Orbs
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: topInset + 336,
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      if (d?.username != null && d!.username!.isNotEmpty)
-                        ListTile(
-                          title: Text(
-                            '@${d.username}',
-                            style: TextStyle(color: theme.colorScheme.primary),
-                          ),
-                          subtitle: Text(
-                            'username',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.secondaryText,
+                      if (hasAvatar)
+                        Image.file(
+                          File(d!.avatarPath!),
+                          fit: BoxFit.cover,
+                        )
+                      else
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.lerp(baseColor, Colors.white, 0.22)!,
+                                baseColor,
+                                Color.lerp(baseColor, Colors.black, 0.35)!,
+                              ],
                             ),
                           ),
-                          onTap: () {
-                            Clipboard.setData(
-                              ClipboardData(text: '@${d.username}'),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Username copied')),
-                            );
-                          },
-                        ),
-                      if (d?.username != null &&
-                          d!.username!.isNotEmpty &&
-                          showIds)
-                        Divider(
-                          height: 0.5,
-                          indent: 16,
-                          color: colors.subtleBorder,
-                        ),
-                      if (showIds)
-                        ListTile(
-                          title: Text('${widget.chatId}'),
-                          subtitle: Text(
-                            'ID (Neko)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.secondaryText,
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 42),
+                              child: Text(
+                                avatarInitials(d?.title ?? 'Chat'),
+                                style: TextStyle(
+                                  fontSize: 88,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white.withValues(alpha: 0.92),
+                                  letterSpacing: -2,
+                                ),
+                              ),
                             ),
                           ),
-                          trailing: Icon(
-                            CupertinoIcons.doc_on_doc,
-                            size: 17,
-                            color: colors.secondaryText,
-                          ),
-                          onTap: () {
-                            Clipboard.setData(
-                              ClipboardData(text: '${widget.chatId}'),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Peer ID copied')),
-                            );
-                          },
                         ),
+
+                      // Soft bottom gradient scrim for legible white title & action orbs
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x40000000),
+                              Colors.transparent,
+                              Color(0x22000000),
+                              Color(0xC8000000),
+                            ],
+                            stops: [0.0, 0.26, 0.56, 1.0],
+                          ),
+                        ),
+                      ),
+
+                      // Floating Liquid Glass Top Nav (`<` & `Edit`)
+                      Positioned(
+                        top: topInset + 8,
+                        left: 14,
+                        right: 14,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            LiquidGlassButton(
+                              enabled: glass,
+                              height: 38,
+                              minWidth: 38,
+                              padding: EdgeInsets.zero,
+                              tintColor: Colors.black.withValues(alpha: 0.28),
+                              onTap: () => Navigator.of(context).pop(),
+                              child: const Icon(
+                                CupertinoIcons.back,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                            ),
+                            LiquidGlassButton(
+                              enabled: glass,
+                              height: 38,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              tintColor: Colors.black.withValues(alpha: 0.28),
+                              onTap: () => _showMoreActions(d),
+                              child: const Text(
+                                'Edit',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Name + Subtitle + 5 Frosted Glass Action Orbs
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        bottom: 14,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    d?.title ?? 'Chat',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 23,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.3,
+                                    ),
+                                  ),
+                                ),
+                                if (d?.isVerified == true) ...[
+                                  const SizedBox(width: 6),
+                                  const Icon(
+                                    CupertinoIcons.checkmark_seal_fill,
+                                    color: Color(0xFF38BDF8),
+                                    size: 19,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _HeroGlassActionOrb(
+                                  icon: CupertinoIcons.phone_fill,
+                                  label: 'call',
+                                  glassEnabled: glass,
+                                  onTap: () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Voice calls require native WebRTC tgcalls module',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _HeroGlassActionOrb(
+                                  icon: CupertinoIcons.videocam_fill,
+                                  label: 'video',
+                                  glassEnabled: glass,
+                                  onTap: () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Video calls require native WebRTC tgcalls module',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _HeroGlassActionOrb(
+                                  icon: d?.muted == true
+                                      ? CupertinoIcons.bell_slash_fill
+                                      : CupertinoIcons.bell_fill,
+                                  label: d?.muted == true ? 'unmute' : 'mute',
+                                  glassEnabled: glass,
+                                  onTap: () {
+                                    if (d != null) {
+                                      widget.repository
+                                          .toggleMuteDialog(d.peerId, !d.muted);
+                                    }
+                                  },
+                                ),
+                                _HeroGlassActionOrb(
+                                  icon: CupertinoIcons.search,
+                                  label: 'search',
+                                  glassEnabled: glass,
+                                  onTap: widget.onStartSearch ??
+                                      () => Navigator.of(context).pop(),
+                                ),
+                                _HeroGlassActionOrb(
+                                  icon: CupertinoIcons.ellipsis,
+                                  label: 'more',
+                                  glassEnabled: glass,
+                                  onTap: () => _showMoreActions(d),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
+              ),
 
-              const SizedBox(height: 22),
-              Padding(
-                padding: const EdgeInsets.only(left: 12, bottom: 6),
-                child: Text(
-                  'SHARED LINKS (${links.length})',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: colors.secondaryText,
+              // Rounded Metadata Card (`username`, `ID`)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: colors.iosCardBg,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      children: [
+                        if (d?.username != null && d!.username!.isNotEmpty)
+                          _InfoMetaRow(
+                            label: 'username',
+                            value: '@${d.username}',
+                            valueColor: theme.colorScheme.primary,
+                            onTap: () {
+                              Clipboard.setData(
+                                ClipboardData(text: '@${d.username}'),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Username copied'),
+                                ),
+                              );
+                            },
+                          ),
+                        if (d?.username != null &&
+                            d!.username!.isNotEmpty &&
+                            (showIds || d.membersCount != null))
+                          Divider(
+                            height: 0.5,
+                            indent: 16,
+                            color: colors.subtleBorder.withValues(alpha: 0.6),
+                          ),
+                        if (d?.membersCount != null)
+                          _InfoMetaRow(
+                            label: d?.peerKind == PeerKind.channel
+                                ? 'subscribers'
+                                : 'members',
+                            value: '${d!.membersCount}',
+                            valueColor: theme.colorScheme.onSurface,
+                          ),
+                        if (d?.membersCount != null && showIds)
+                          Divider(
+                            height: 0.5,
+                            indent: 16,
+                            color: colors.subtleBorder.withValues(alpha: 0.6),
+                          ),
+                        if (showIds ||
+                            (d?.username == null && d?.membersCount == null))
+                          _InfoMetaRow(
+                            label: showIds ? 'peer ID (Neko)' : 'chat ID',
+                            value: '${widget.chatId}',
+                            valueColor: theme.colorScheme.primary,
+                            onTap: () {
+                              Clipboard.setData(
+                                ClipboardData(text: '${widget.chatId}'),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Peer ID copied')),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              Container(
-                decoration: BoxDecoration(
-                  color: colors.iosCardBg,
-                  borderRadius: BorderRadius.circular(12),
+
+              // Shared Media Horizontal Tab Strip (`Media | Files | Voice | Links | Stickers`)
+              SliverToBoxAdapter(
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 40,
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: _mediaTabs.length,
+                        itemBuilder: (_, i) {
+                          final active = _selectedMediaTab == i;
+                          return GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(() => _selectedMediaTab = i),
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 22),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    _mediaTabs[i],
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: active
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: active
+                                          ? theme.colorScheme.primary
+                                          : colors.secondaryText,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    height: 2.5,
+                                    width: active ? 42 : 0,
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Divider(
+                      height: 0.5,
+                      color: colors.subtleBorder.withValues(alpha: 0.5),
+                    ),
+                  ],
                 ),
-                child: links.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Text(
-                          'No shared links in this chat yet.',
-                          style: TextStyle(color: colors.secondaryText),
+              ),
+
+              // Tab Content
+              if (_selectedMediaTab == 0)
+                mediaItems.isEmpty
+                    ? SliverToBoxAdapter(
+                        child: _EmptyMediaHint(
+                          icon: CupertinoIcons.photo_on_rectangle,
+                          text: 'No cached media in this chat yet',
+                          colors: colors,
                         ),
                       )
-                    : Column(
-                        children: [
-                          for (var i = 0; i < links.length; i++) ...[
-                            ListTile(
-                              leading: Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.primary
-                                      .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(8),
+                    : SliverPadding(
+                        padding: const EdgeInsets.all(2),
+                        sliver: SliverGrid(
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            mainAxisSpacing: 2,
+                            crossAxisSpacing: 2,
+                          ),
+                          delegate: SliverChildBuilderDelegate(
+                            (_, index) {
+                              final msg = mediaItems[index];
+                              final preview =
+                                  msg.media.localPath ?? msg.media.thumbPath;
+                              final exists = preview != null &&
+                                  preview.isNotEmpty &&
+                                  File(preview).existsSync();
+                              return Container(
+                                color: colors.iosCardBg,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (exists)
+                                      Image.file(
+                                        File(preview),
+                                        fit: BoxFit.cover,
+                                      )
+                                    else
+                                      Center(
+                                        child: Icon(
+                                          msg.media.isVideo
+                                              ? CupertinoIcons.play_circle
+                                              : CupertinoIcons.photo,
+                                          color: colors.secondaryText,
+                                          size: 28,
+                                        ),
+                                      ),
+                                    if (msg.media.isVideo)
+                                      Positioned(
+                                        right: 6,
+                                        bottom: 6,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.65),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                CupertinoIcons.play_fill,
+                                                color: Colors.white,
+                                                size: 10,
+                                              ),
+                                              if (msg.media.durationSecs !=
+                                                  null) ...[
+                                                const SizedBox(width: 3),
+                                                Text(
+                                                  '${msg.media.durationSecs! ~/ 60}:${(msg.media.durationSecs! % 60).toString().padLeft(2, '0')}',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                                child: Icon(
-                                  CupertinoIcons.link,
-                                  size: 17,
-                                  color: theme.colorScheme.primary,
-                                ),
-                              ),
-                              title: Text(
-                                links[i].url,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: theme.colorScheme.primary,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              subtitle: links[i].snippet.isNotEmpty
-                                  ? Text(
-                                      links[i].snippet,
-                                      maxLines: 2,
+                              );
+                            },
+                            childCount: mediaItems.length,
+                          ),
+                        ),
+                      )
+              else if (_selectedMediaTab == 1)
+                SliverToBoxAdapter(
+                  child: fileItems.isEmpty
+                      ? _EmptyMediaHint(
+                          icon: CupertinoIcons.doc,
+                          text: 'No shared files cached yet',
+                          colors: colors,
+                        )
+                      : _SimpleMessageListCard(
+                          items: fileItems,
+                          icon: CupertinoIcons.doc_fill,
+                          colors: colors,
+                        ),
+                )
+              else if (_selectedMediaTab == 2)
+                SliverToBoxAdapter(
+                  child: voiceItems.isEmpty
+                      ? _EmptyMediaHint(
+                          icon: CupertinoIcons.mic,
+                          text: 'No voice messages cached yet',
+                          colors: colors,
+                        )
+                      : _SimpleMessageListCard(
+                          items: voiceItems,
+                          icon: CupertinoIcons.waveform,
+                          colors: colors,
+                        ),
+                )
+              else if (_selectedMediaTab == 3)
+                SliverToBoxAdapter(
+                  child: links.isEmpty
+                      ? _EmptyMediaHint(
+                          icon: CupertinoIcons.link,
+                          text: 'No shared links in this chat yet',
+                          colors: colors,
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: colors.iosCardBg,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < links.length; i++) ...[
+                                  ListTile(
+                                    leading: Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: theme.colorScheme.primary
+                                            .withValues(alpha: 0.16),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        CupertinoIcons.link,
+                                        size: 17,
+                                        color: theme.colorScheme.primary,
+                                      ),
+                                    ),
+                                    title: Text(
+                                      links[i].url,
+                                      maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        color: colors.secondaryText,
-                                        fontSize: 12,
+                                        color: theme.colorScheme.primary,
+                                        fontSize: 14,
                                       ),
-                                    )
-                                  : null,
-                              onTap: () => _openUrl(links[i].url),
+                                    ),
+                                    subtitle: links[i].snippet.isNotEmpty
+                                        ? Text(
+                                            links[i].snippet,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: colors.secondaryText,
+                                              fontSize: 12,
+                                            ),
+                                          )
+                                        : null,
+                                    onTap: () => _openUrl(links[i].url),
+                                  ),
+                                  if (i + 1 < links.length)
+                                    Divider(
+                                      height: 0.5,
+                                      indent: 62,
+                                      color: colors.subtleBorder,
+                                    ),
+                                ],
+                              ],
                             ),
-                            if (i + 1 < links.length)
-                              Divider(
-                                height: 0.5,
-                                indent: 60,
-                                color: colors.subtleBorder,
-                              ),
-                          ],
-                        ],
-                      ),
-              ),
+                          ),
+                        ),
+                )
+              else
+                SliverToBoxAdapter(
+                  child: stickerItems.isEmpty
+                      ? _EmptyMediaHint(
+                          icon: CupertinoIcons.sparkles,
+                          text: 'No stickers in loaded messages',
+                          colors: colors,
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              for (final s in stickerItems.take(24))
+                                if (s.media.localPath != null &&
+                                    File(s.media.localPath!).existsSync())
+                                  Image.file(
+                                    File(s.media.localPath!),
+                                    width: 74,
+                                    height: 74,
+                                    fit: BoxFit.contain,
+                                  )
+                                else
+                                  Text(
+                                    s.media.emoji ?? '✨',
+                                    style: const TextStyle(fontSize: 42),
+                                  ),
+                            ],
+                          ),
+                        ),
+                ),
+
+              const SliverToBoxAdapter(child: SizedBox(height: 36)),
             ],
           ),
         );
@@ -292,45 +719,188 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 }
 
-class _IosActionPill extends StatelessWidget {
-  const _IosActionPill({
+class _HeroGlassActionOrb extends StatelessWidget {
+  const _HeroGlassActionOrb({
     required this.icon,
     required this.label,
+    required this.glassEnabled,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
+  final bool glassEnabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.extension<TeleFastColors>()!;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: colors.iosCardBg,
-            borderRadius: BorderRadius.circular(12),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LiquidGlassSurface(
+            enabled: glassEnabled,
+            borderRadius: BorderRadius.circular(25),
+            blurSigma: 22,
+            elevated: false,
+            tintColor: Colors.black.withValues(alpha: 0.30),
+            child: SizedBox(
+              width: 50,
+              height: 50,
+              child: Icon(icon, color: Colors.white, size: 22),
+            ),
           ),
-          child: Column(
-            children: [
-              Icon(icon, size: 21, color: theme.colorScheme.primary),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  color: theme.colorScheme.primary,
-                ),
+          const SizedBox(height: 5),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoMetaRow extends StatelessWidget {
+  const _InfoMetaRow({
+    required this.label,
+    required this.value,
+    required this.valueColor,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<TeleFastColors>()!;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: colors.secondaryText,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      color: valueColor,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyMediaHint extends StatelessWidget {
+  const _EmptyMediaHint({
+    required this.icon,
+    required this.text,
+    required this.colors,
+  });
+
+  final IconData icon;
+  final String text;
+  final TeleFastColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 40),
+      child: Column(
+        children: [
+          Icon(icon, size: 36, color: colors.secondaryText),
+          const SizedBox(height: 10),
+          Text(
+            text,
+            style: TextStyle(color: colors.secondaryText, fontSize: 14),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SimpleMessageListCard extends StatelessWidget {
+  const _SimpleMessageListCard({
+    required this.items,
+    required this.icon,
+    required this.colors,
+  });
+
+  final List<ChatMessage> items;
+  final IconData icon;
+  final TeleFastColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.iosCardBg,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          children: [
+            for (var i = 0; i < items.length; i++) ...[
+              ListTile(
+                leading: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: primary.withValues(alpha: 0.16),
+                  child: Icon(icon, size: 17, color: primary),
+                ),
+                title: Text(
+                  items[i].media.fileName ?? items[i].media.kind,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14.5),
+                ),
+                subtitle: items[i].text.isNotEmpty
+                    ? Text(
+                        items[i].text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.secondaryText,
+                        ),
+                      )
+                    : null,
+              ),
+              if (i + 1 < items.length)
+                Divider(height: 0.5, indent: 62, color: colors.subtleBorder),
+            ],
+          ],
         ),
       ),
     );

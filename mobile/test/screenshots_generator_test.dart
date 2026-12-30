@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:telefast_mobile/data/repositories/telefast_repository.dart';
 import 'package:telefast_mobile/domain/models/telefast_models.dart';
 import 'package:telefast_mobile/ui/core/theme.dart';
+import 'package:telefast_mobile/ui/features/conversation/views/chat_info_screen.dart';
 import 'package:telefast_mobile/ui/features/conversation/views/conversation_screen.dart';
 import 'package:telefast_mobile/ui/features/shell/ios_tab_shell.dart';
 
@@ -554,7 +555,18 @@ void main() {
         '../docs/screenshots/mobile-chat-light.png',
       );
 
-      // 4) Settings Screen inside IosTabShell (with Liquid Glass Tab Bar morphed onto Settings!)
+      // 4) Full-Bleed Hero Contact Profile Screen (1:1 to iOS 26 Mockup)
+      final profileKey = GlobalKey();
+      await tester.pumpWidget(
+        wrap(profileKey, ChatInfoScreen(repository: repo, chatId: 201)),
+      );
+      await _captureToFile(
+        tester,
+        profileKey,
+        '../docs/screenshots/mobile-profile.png',
+      );
+
+      // 5) Settings Screen inside IosTabShell (with Liquid Glass Tab Bar morphed onto Settings!)
       final settingsKey = GlobalKey();
       await tester.pumpWidget(
         wrap(settingsKey, IosTabShell(repository: repo)),

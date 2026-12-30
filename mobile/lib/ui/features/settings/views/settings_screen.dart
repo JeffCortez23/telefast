@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
 import '../../../../domain/models/telefast_models.dart';
@@ -50,56 +51,175 @@ class SettingsScreen extends StatelessWidget {
               ListView(
                 padding: EdgeInsets.fromLTRB(
                   16,
-                  topInset + 68,
+                  topInset + 14,
                   16,
                   embeddedInTab ? 108 : 36,
                 ),
                 children: [
-              // Telegram iOS Centered Profile Header
-              if (acc != null)
-                GestureDetector(
-                  onTap: () => showMyProfileSheet(context, repository),
-                  child: Column(
-                    children: [
-                      AvatarView(
-                        peerId: acc.id,
-                        title: acc.displayName,
-                        avatarPath: acc.avatarPath,
-                        radius: 46,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
+                  // Authentic Telegram iOS 26 Settings Top Row: QR orb (left) + Centered Avatar + Edit pill (right)
+                  if (acc != null) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!embeddedInTab)
+                          LiquidGlassButton(
+                            enabled: glassEnabled,
+                            height: 36,
+                            minWidth: 36,
+                            padding: EdgeInsets.zero,
+                            onTap: () => Navigator.of(context).maybePop(),
+                            child: Icon(
+                              CupertinoIcons.chevron_back,
+                              size: 20,
+                              color: theme.colorScheme.onSurface,
+                            ),
+                          )
+                        else
+                          LiquidGlassButton(
+                            enabled: glassEnabled,
+                            height: 36,
+                            minWidth: 36,
+                            padding: EdgeInsets.zero,
+                            onTap: () => _showMyQrSheet(context, acc, colors),
+                            child: Icon(
+                              CupertinoIcons.qrcode,
+                              size: 19,
+                              color: theme.colorScheme.onSurface,
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: GestureDetector(
+                            onTap: () =>
+                                showMyProfileSheet(context, repository),
+                            child: AvatarView(
+                              peerId: acc.id,
+                              title: acc.displayName,
+                              avatarPath: acc.avatarPath,
+                              radius: 46,
+                            ),
+                          ),
+                        ),
+                        LiquidGlassButton(
+                          enabled: glassEnabled,
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 15),
+                          onTap: () => showMyProfileSheet(context, repository),
+                          child: Text(
+                            'Edit',
+                            style: TextStyle(
+                              color: theme.colorScheme.onSurface,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Center(
+                      child: Text(
                         acc.displayName,
                         style: const TextStyle(
-                          fontSize: 22,
+                          fontSize: 24,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: -0.3,
+                          letterSpacing: -0.35,
                         ),
                       ),
-                      if (subtitleParts.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
+                    ),
+                    if (subtitleParts.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Center(
+                        child: Text(
                           subtitleParts,
                           style: TextStyle(
                             fontSize: 14,
                             color: colors.secondaryText,
                           ),
                         ),
-                      ],
-                      if (repository.neko.showIds) ...[
-                        const SizedBox(height: 3),
-                        Text(
+                      ),
+                    ],
+                    if (repository.neko.showIds) ...[
+                      const SizedBox(height: 3),
+                      Center(
+                        child: Text(
                           'ID: ${acc.id}',
                           style: TextStyle(
                             fontSize: 12,
                             color: colors.secondaryText,
                           ),
                         ),
-                      ],
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 20),
+
+                  // Standalone Quick Action Pills (1:1 to iOS 26 Settings Mockup)
+                  _IosSettingsGroup(
+                    children: [
+                      InkWell(
+                        onTap: () => showMyProfileSheet(context, repository),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 13,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                CupertinoIcons.camera,
+                                size: 21,
+                                color: theme.colorScheme.primary,
+                              ),
+                              const SizedBox(width: 14),
+                              Text(
+                                'Change Profile Photo',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                ),
-              const SizedBox(height: 22),
+                  const SizedBox(height: 10),
+                  _IosSettingsGroup(
+                    children: [
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.person_fill,
+                        iconBg: const Color(0xFFFF375F),
+                        title: 'My Profile',
+                        showDivider: false,
+                        onTap: () => showMyProfileSheet(context, repository),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _IosSettingsGroup(
+                    children: [
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.sparkles,
+                        iconBg: const Color(0xFFAF52DE),
+                        title: 'Neko Settings',
+                        trailingText: 'Nekogram',
+                        showDivider: false,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  NekoSettingsScreen(repository: repository),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
 
               // Section 1: Core Telegram shortcuts
               _IosSettingsGroup(
@@ -201,20 +321,6 @@ class SettingsScreen extends StatelessWidget {
                     },
                   ),
                   _IosSettingsTile(
-                    icon: CupertinoIcons.sparkles,
-                    iconBg: const Color(0xFFAF52DE),
-                    title: 'Neko Settings',
-                    trailingText: 'Tweaks',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              NekoSettingsScreen(repository: repository),
-                        ),
-                      );
-                    },
-                  ),
-                  _IosSettingsTile(
                     icon: CupertinoIcons.tray_2_fill,
                     iconBg: const Color(0xFF30B0C7),
                     title: 'Data and Storage',
@@ -295,64 +401,62 @@ class SettingsScreen extends StatelessWidget {
               ),
                 ],
               ),
-              // Floating iOS 26 Liquid Glass Settings Header
-              Positioned(
-                top: topInset + 8,
-                left: 14,
-                right: 14,
-                child: Row(
-                  children: [
-                    if (!embeddedInTab)
-                      LiquidGlassButton(
-                        enabled: glassEnabled,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        onTap: () => Navigator.of(context).maybePop(),
-                        child: Icon(
-                          CupertinoIcons.chevron_back,
-                          size: 20,
-                          color: theme.colorScheme.primary,
-                        ),
-                      )
-                    else
-                      const SizedBox(width: 68),
-                    const Spacer(),
-                    LiquidGlassSurface(
-                      enabled: glassEnabled,
-                      borderRadius: BorderRadius.circular(22),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      child: const Text(
-                        'Settings',
-                        style: TextStyle(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.25,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    LiquidGlassButton(
-                      enabled: glassEnabled,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      onTap: () => showMyProfileSheet(context, repository),
-                      child: Text(
-                        'Profile',
-                        style: TextStyle(
-                          color: theme.colorScheme.primary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         );
       },
+    );
+  }
+
+  void _showMyQrSheet(
+    BuildContext context,
+    AccountInfo acc,
+    TeleFastColors colors,
+  ) {
+    final link = acc.username != null && acc.username!.isNotEmpty
+        ? 'https://t.me/${acc.username}'
+        : 'tg://user?id=${acc.id}';
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: colors.iosCardBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 34),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: QrImageView(
+                data: link,
+                size: 200,
+                backgroundColor: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              acc.username != null && acc.username!.isNotEmpty
+                  ? '@${acc.username}'
+                  : acc.displayName,
+              style: const TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Scan this QR code to open your Telegram profile',
+              style: TextStyle(fontSize: 13, color: colors.secondaryText),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1239,13 +1343,13 @@ class _IosSettingsTile extends StatelessWidget {
             child: Row(
               children: [
                 Container(
-                  width: 29,
-                  height: 29,
+                  width: 30,
+                  height: 30,
                   decoration: BoxDecoration(
                     color: iconBg,
-                    borderRadius: BorderRadius.circular(7),
+                    shape: BoxShape.circle,
                   ),
-                  child: Icon(icon, color: Colors.white, size: 17),
+                  child: Icon(icon, color: Colors.white, size: 16.5),
                 ),
                 const SizedBox(width: 13),
                 Expanded(

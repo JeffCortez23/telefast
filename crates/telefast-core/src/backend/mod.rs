@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 use grammers_client::sender::{ConnectionParams, SenderPoolHandle};
-use grammers_client::{Client, SenderPool, media::Media, peer::Peer};
+use grammers_client::{Client, InvocationError, SenderPool, media::Media, peer::Peer};
 use grammers_session::storages::SqliteSession;
 use grammers_session::types::{PeerAuth, PeerId, PeerRef};
 use grammers_session::updates::UpdatesLike;
@@ -46,6 +46,7 @@ pub struct BackendState {
     pub updates_rx: Mutex<Option<mpsc::Receiver<UpdatesLike>>>,
     pub updates_started: AtomicBool,
     pub stickers_started: AtomicBool,
+    pub auth_invalidated: AtomicBool,
     pub qr_cancel: Mutex<Option<watch::Sender<bool>>>,
     pub phone_token: Mutex<Option<grammers_client::client::LoginToken>>,
     pub password_token: Mutex<Option<grammers_client::client::PasswordToken>>,
@@ -180,6 +181,7 @@ async fn run_backend(
         updates_rx: Mutex::new(Some(updates_rx)),
         updates_started: AtomicBool::new(false),
         stickers_started: AtomicBool::new(false),
+        auth_invalidated: AtomicBool::new(false),
         qr_cancel: Mutex::new(None),
         phone_token: Mutex::new(None),
         password_token: Mutex::new(None),
@@ -493,9 +495,31 @@ async fn run_backend(
     Ok(())
 }
 
+/// Returns `true` when Telegram rejected the current session key with HTTP/MTProto 401
+/// (e.g. `AUTH_KEY_UNREGISTERED`, `SESSION_REVOKED`, `SESSION_EXPIRED`, `USER_DEACTIVATED`).
+pub fn is_session_invalid(err: &InvocationError) -> bool {
+    matches!(err, InvocationError::Rpc(rpc) if rpc.code == 401)
+}
+
+/// Gracefully transition the app back to authentication when Telegram invalidates a session.
+pub async fn handle_session_invalid(state: &Arc<BackendState>) {
+    if state.auth_invalidated.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tracing::warn!("Telegram session invalidated (401) — transitioning back to login");
+    let _ = state.archive.clear_account_data().await;
+    state.stickers_started.store(false, Ordering::SeqCst);
+    state.cached_peers.write().await.clear();
+    state.peer_objects.write().await.clear();
+    state.media_index.write().await.clear();
+    state.toast("Session expired — please sign in again", true);
+    auth::spawn_qr_login(Arc::clone(state));
+}
+
 /// Invoked once the session is authorized (on startup or after QR/phone/2FA login).
 pub async fn on_authorized(state: Arc<BackendState>) {
     state.cancel_qr().await;
+    state.auth_invalidated.store(false, Ordering::SeqCst);
 
     let account = match state.client.get_me().await {
         Ok(me) => {
@@ -520,6 +544,10 @@ pub async fn on_authorized(state: Arc<BackendState>) {
             info
         }
         Err(err) => {
+            if is_session_invalid(&err) {
+                handle_session_invalid(&state).await;
+                return;
+            }
             tracing::warn!("get_me failed after auth: {err}");
             AccountInfo::default()
         }
@@ -576,6 +604,10 @@ async fn load_active_sessions(state: Arc<BackendState>) {
                 .send(BackendEvent::ActiveSessionsLoaded(list));
         }
         Err(err) => {
+            if is_session_invalid(&err) {
+                handle_session_invalid(&state).await;
+                return;
+            }
             tracing::warn!("Failed to fetch active sessions: {err}");
             state.toast(format!("Could not load active sessions: {err}"), true);
         }
@@ -662,8 +694,13 @@ async fn load_contacts(state: Arc<BackendState>) {
         }
         Ok(tl::enums::contacts::Contacts::NotModified) => {}
         Err(err) => {
+            if is_session_invalid(&err) {
+                handle_session_invalid(&state).await;
+                return;
+            }
             tracing::warn!("Failed to load contacts: {err}");
             state.toast(format!("Could not load contacts: {err}"), true);
+            state.events.send(BackendEvent::ContactsLoaded(Vec::new()));
         }
     }
 }
@@ -750,6 +787,10 @@ async fn load_call_history(state: Arc<BackendState>) {
             state.events.send(BackendEvent::CallHistoryLoaded(records));
         }
         Err(err) => {
+            if is_session_invalid(&err) {
+                handle_session_invalid(&state).await;
+                return;
+            }
             tracing::warn!("Failed to load call history: {err}");
             state.toast(format!("Could not load calls: {err}"), true);
             state

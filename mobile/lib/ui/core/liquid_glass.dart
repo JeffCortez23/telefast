@@ -2,21 +2,20 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
-/// Authentic Apple iOS 26 / Telegram 26.2 Liquid Glass surface with high-sigma
-/// optical Gaussian blur, crystalline translucent tint (so wallpapers and
-/// scrolling bubbles genuinely refract through), dual-layer Fresnel specular
-/// rim highlights, and soft floating ambient shadow.
+/// Refined Telegram iOS 26 Liquid Glass surface matching official Dark & Light
+/// mockups: crystal-clean translucent fill (never muddy/grey in Light mode),
+/// soft optical Gaussian blur, whisper-thin Fresnel specular rim, and gentle
+/// ambient elevation.
 class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({
     super.key,
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(28)),
     this.padding,
-    this.blurSigma = 32,
+    this.blurSigma = 28,
     this.tintColor,
     this.enabled = true,
     this.elevated = true,
-    this.highContrast = false,
   });
 
   final Widget child;
@@ -26,7 +25,6 @@ class LiquidGlassSurface extends StatelessWidget {
   final Color? tintColor;
   final bool enabled;
   final bool elevated;
-  final bool highContrast;
 
   @override
   Widget build(BuildContext context) {
@@ -39,30 +37,25 @@ class LiquidGlassSurface extends StatelessWidget {
           color: tintColor ?? Theme.of(context).colorScheme.surface,
           borderRadius: borderRadius,
           border: Border.all(
-            color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.12),
-            width: 0.7,
+            color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.10),
+            width: 0.6,
           ),
         ),
         child: child,
       );
     }
 
-    // True iOS 26 crystalline glass: keep base tint light and translucent so
-    // underlying gradients, avatars, and message bubbles refract visibly!
     final baseTint = tintColor ??
         (isDark
-            ? Color.fromRGBO(32, 36, 46, highContrast ? 0.56 : 0.40)
-            : Color.fromRGBO(255, 255, 255, highContrast ? 0.76 : 0.62));
+            ? const Color(0xB81E1F24)
+            : const Color(0xD9FFFFFF));
 
     final sheenTop = isDark
-        ? Colors.white.withValues(alpha: 0.22)
-        : Colors.white.withValues(alpha: 0.78);
-    final sheenMid = isDark
-        ? Colors.white.withValues(alpha: 0.03)
-        : Colors.white.withValues(alpha: 0.16);
+        ? Colors.white.withValues(alpha: 0.11)
+        : Colors.white.withValues(alpha: 0.55);
     final sheenBottom = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : Colors.white.withValues(alpha: 0.44);
+        ? Colors.white.withValues(alpha: 0.03)
+        : Colors.white.withValues(alpha: 0.15);
 
     return Container(
       decoration: BoxDecoration(
@@ -70,15 +63,10 @@ class LiquidGlassSurface extends StatelessWidget {
         boxShadow: elevated
             ? [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.11),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                  spreadRadius: -3,
-                ),
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.18 : 0.04),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
+                  color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.075),
+                  blurRadius: isDark ? 20 : 14,
+                  offset: const Offset(0, 5),
+                  spreadRadius: -2,
                 ),
               ]
             : null,
@@ -88,7 +76,7 @@ class LiquidGlassSurface extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
           child: CustomPaint(
-            foregroundPainter: _LiquidFresnelRimPainter(
+            foregroundPainter: _LiquidSpecularRimPainter(
               borderRadius: borderRadius,
               isDark: isDark,
             ),
@@ -98,10 +86,10 @@ class LiquidGlassSurface extends StatelessWidget {
                 borderRadius: borderRadius,
                 color: baseTint,
                 gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [sheenTop, sheenMid, sheenBottom],
-                  stops: const [0.0, 0.48, 1.0],
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [sheenTop, Colors.transparent, sheenBottom],
+                  stops: const [0.0, 0.5, 1.0],
                 ),
               ),
               child: child,
@@ -113,10 +101,8 @@ class LiquidGlassSurface extends StatelessWidget {
   }
 }
 
-/// Dual-layer Fresnel rim highlight simulating curved physical iOS 26 glass
-/// edges catching light at the top-left and bottom-right caustics.
-class _LiquidFresnelRimPainter extends CustomPainter {
-  const _LiquidFresnelRimPainter({
+class _LiquidSpecularRimPainter extends CustomPainter {
+  const _LiquidSpecularRimPainter({
     required this.borderRadius,
     required this.isDark,
   });
@@ -127,64 +113,37 @@ class _LiquidFresnelRimPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final outerRRect = borderRadius.toRRect(rect.deflate(0.55));
-    final outerShader = LinearGradient(
+    final rrect = borderRadius.toRRect(rect.deflate(0.45));
+    final shader = LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: isDark
           ? [
-              Colors.white.withValues(alpha: 0.52),
-              Colors.white.withValues(alpha: 0.16),
-              Colors.white.withValues(alpha: 0.08),
-              Colors.white.withValues(alpha: 0.34),
-            ]
-          : [
-              Colors.white.withValues(alpha: 0.98),
-              Colors.white.withValues(alpha: 0.55),
-              Colors.black.withValues(alpha: 0.07),
-              Colors.white.withValues(alpha: 0.88),
-            ],
-      stops: const [0.0, 0.32, 0.68, 1.0],
-    ).createShader(rect);
-
-    canvas.drawRRect(
-      outerRRect,
-      Paint()
-        ..shader = outerShader
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.15,
-    );
-
-    // Subtle inner bevel refraction ring
-    final innerRRect = borderRadius.toRRect(rect.deflate(1.8));
-    final innerShader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: isDark
-          ? [
-              Colors.white.withValues(alpha: 0.14),
-              Colors.transparent,
+              Colors.white.withValues(alpha: 0.28),
+              Colors.white.withValues(alpha: 0.09),
               Colors.white.withValues(alpha: 0.05),
+              Colors.white.withValues(alpha: 0.16),
             ]
           : [
-              Colors.white.withValues(alpha: 0.50),
-              Colors.transparent,
-              Colors.white.withValues(alpha: 0.25),
+              Colors.white.withValues(alpha: 0.95),
+              Colors.black.withValues(alpha: 0.06),
+              Colors.black.withValues(alpha: 0.05),
+              Colors.white.withValues(alpha: 0.80),
             ],
-      stops: const [0.0, 0.45, 1.0],
+      stops: const [0.0, 0.35, 0.72, 1.0],
     ).createShader(rect);
 
     canvas.drawRRect(
-      innerRRect,
+      rrect,
       Paint()
-        ..shader = innerShader
+        ..shader = shader
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.75,
+        ..strokeWidth = 0.85,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _LiquidFresnelRimPainter oldDelegate) =>
+  bool shouldRepaint(covariant _LiquidSpecularRimPainter oldDelegate) =>
       oldDelegate.borderRadius != borderRadius || oldDelegate.isDark != isDark;
 }
 
@@ -195,10 +154,11 @@ class LiquidGlassButton extends StatelessWidget {
     required this.child,
     required this.onTap,
     this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-    this.height = 42,
-    this.minWidth = 42,
+    this.height = 40,
+    this.minWidth = 40,
     this.tintColor,
     this.enabled = true,
+    this.elevated = true,
   });
 
   final Widget child;
@@ -208,6 +168,7 @@ class LiquidGlassButton extends StatelessWidget {
   final double minWidth;
   final Color? tintColor;
   final bool enabled;
+  final bool elevated;
 
   @override
   Widget build(BuildContext context) {
@@ -215,7 +176,8 @@ class LiquidGlassButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(height / 2),
       tintColor: tintColor,
       enabled: enabled,
-      blurSigma: 28,
+      elevated: elevated,
+      blurSigma: 26,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -228,173 +190,6 @@ class LiquidGlassButton extends StatelessWidget {
               child: Center(child: child),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Grouped horizontal iOS 26 Liquid Glass action pill (e.g. top-right `[filter | compose]`).
-class LiquidGlassGroupedPill extends StatelessWidget {
-  const LiquidGlassGroupedPill({
-    super.key,
-    required this.children,
-    this.height = 42,
-    this.enabled = true,
-  });
-
-  final List<Widget> children;
-  final double height;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    return LiquidGlassSurface(
-      borderRadius: BorderRadius.circular(height / 2),
-      enabled: enabled,
-      blurSigma: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: SizedBox(
-        height: height,
-        child: Row(mainAxisSize: MainAxisSize.min, children: children),
-      ),
-    );
-  }
-}
-
-class LiquidFolderTabSpec {
-  const LiquidFolderTabSpec({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.badgeCount = 0,
-    this.badgeAccent = false,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final int badgeCount;
-  final bool badgeAccent;
-}
-
-/// Authentic Telegram iOS 26.2 unified Liquid Glass Folder Strip (`All | Groups 6 | Work 2`):
-/// one continuous translucent glass track with an elevated glowing pill under the active tab.
-class LiquidGlassFolderStrip extends StatelessWidget {
-  const LiquidGlassFolderStrip({
-    super.key,
-    required this.tabs,
-    this.glassEnabled = true,
-  });
-
-  final List<LiquidFolderTabSpec> tabs;
-  final bool glassEnabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final primary = theme.colorScheme.primary;
-    final textPrimary = isDark ? Colors.white : const Color(0xFF0A0A0A);
-    final textSecondary = isDark
-        ? Colors.white.withValues(alpha: 0.72)
-        : Colors.black.withValues(alpha: 0.60);
-
-    return LiquidGlassSurface(
-      enabled: glassEnabled,
-      borderRadius: BorderRadius.circular(22),
-      blurSigma: 26,
-      elevated: false,
-      padding: const EdgeInsets.all(3),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final tab in tabs)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: tab.onTap,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 6.5,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    color: tab.selected
-                        ? (isDark
-                            ? Colors.white.withValues(alpha: 0.20)
-                            : Colors.white.withValues(alpha: 0.92))
-                        : Colors.transparent,
-                    border: tab.selected
-                        ? Border.all(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.30)
-                                : Colors.white,
-                            width: 0.85,
-                          )
-                        : null,
-                    boxShadow: tab.selected
-                        ? [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: isDark ? 0.24 : 0.08,
-                              ),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        tab.label,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight:
-                              tab.selected ? FontWeight.w600 : FontWeight.w500,
-                          color: tab.selected ? textPrimary : textSecondary,
-                        ),
-                      ),
-                      if (tab.badgeCount > 0) ...[
-                        const SizedBox(width: 5.5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5.5,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tab.badgeAccent
-                                ? primary
-                                : (isDark
-                                    ? Colors.white.withValues(alpha: 0.18)
-                                    : Colors.black.withValues(alpha: 0.10)),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            tab.badgeCount > 99 ? '99+' : '${tab.badgeCount}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: tab.badgeAccent
-                                  ? Colors.white
-                                  : (isDark
-                                      ? Colors.white.withValues(alpha: 0.9)
-                                      : Colors.black.withValues(alpha: 0.7)),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-          ],
         ),
       ),
     );
@@ -415,8 +210,8 @@ class LiquidGlassTabSpec {
   final int badgeCount;
 }
 
-/// Apple iOS 26 Floating Liquid Glass Bottom Tab Bar with an animated
-/// refractive crystal glass lens gliding smoothly under the active tab.
+/// Apple iOS 26 Floating Liquid Glass Bottom Tab Bar matching Telegram's
+/// sleek dark/light floating glass pill with soft active lens highlight.
 class LiquidGlassTabBar extends StatelessWidget {
   const LiquidGlassTabBar({
     super.key,
@@ -437,16 +232,16 @@ class LiquidGlassTabBar extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
     final inactive = isDark
-        ? Colors.white.withValues(alpha: 0.72)
-        : Colors.black.withValues(alpha: 0.62);
+        ? Colors.white.withValues(alpha: 0.78)
+        : const Color(0xFF3A3A3C);
 
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
         child: LiquidGlassSurface(
-          borderRadius: BorderRadius.circular(34),
-          blurSigma: 34,
+          borderRadius: BorderRadius.circular(32),
+          blurSigma: 30,
           enabled: glassEnabled,
           padding: const EdgeInsets.all(4.5),
           child: SizedBox(
@@ -456,9 +251,9 @@ class LiquidGlassTabBar extends StatelessWidget {
                 final itemWidth = constraints.maxWidth / tabs.length;
                 return Stack(
                   children: [
-                    // Morphing iOS 26 active Liquid Glass lens
+                    // Soft iOS 26 morphing active glass lens (zero harsh borders)
                     AnimatedPositioned(
-                      duration: const Duration(milliseconds: 280),
+                      duration: const Duration(milliseconds: 260),
                       curve: Curves.easeOutCubic,
                       left: currentIndex * itemWidth,
                       top: 0,
@@ -468,36 +263,8 @@ class LiquidGlassTabBar extends StatelessWidget {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(28),
                           color: isDark
-                              ? Colors.white.withValues(alpha: 0.16)
-                              : Colors.white.withValues(alpha: 0.84),
-                          border: Border.all(
-                            color: isDark
-                                ? Colors.white.withValues(alpha: 0.30)
-                                : Colors.white,
-                            width: 0.9,
-                          ),
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: isDark
-                                ? [
-                                    Colors.white.withValues(alpha: 0.24),
-                                    Colors.white.withValues(alpha: 0.08),
-                                  ]
-                                : [
-                                    Colors.white.withValues(alpha: 0.96),
-                                    Colors.white.withValues(alpha: 0.56),
-                                  ],
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: isDark ? 0.22 : 0.07,
-                              ),
-                              blurRadius: 10,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
+                              ? Colors.white.withValues(alpha: 0.13)
+                              : const Color(0xFFEAEAEF).withValues(alpha: 0.85),
                         ),
                       ),
                     ),

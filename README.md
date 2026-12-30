@@ -36,14 +36,14 @@ TeleFast combines a **shared Rust (`telefast-core`) MTProto + SQLite WAL engine*
 <table>
   <tr>
     <td align="center"><strong>Chats &amp; Folders</strong></td>
-    <td align="center"><strong>Chat (Night Liquid Glass)</strong></td>
     <td align="center"><strong>Chat (Day Liquid Glass)</strong></td>
-    <td align="center"><strong>Settings &amp; Neko Tweaks</strong></td>
+    <td align="center"><strong>Hero Profile</strong></td>
+    <td align="center"><strong>Settings &amp; Nekogram</strong></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/mobile-chats.png" alt="TeleFast Mobile Chats Liquid Glass" width="210" /></td>
-    <td align="center"><img src="docs/screenshots/mobile-chat.png" alt="TeleFast Mobile Conversation Night Liquid Glass" width="210" /></td>
     <td align="center"><img src="docs/screenshots/mobile-chat-light.png" alt="TeleFast Mobile Conversation Day Liquid Glass" width="210" /></td>
+    <td align="center"><img src="docs/screenshots/mobile-profile.png" alt="TeleFast Mobile Hero Contact Profile" width="210" /></td>
     <td align="center"><img src="docs/screenshots/mobile-settings.png" alt="TeleFast Mobile Settings Liquid Glass" width="210" /></td>
   </tr>
 </table>

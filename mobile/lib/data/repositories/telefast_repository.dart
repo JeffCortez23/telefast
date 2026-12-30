@@ -81,6 +81,10 @@ class TeleFastRepository extends ChangeNotifier {
   bool _loadingSessions = false;
   bool get loadingSessions => _loadingSessions;
 
+  bool _pendingContactsLoad = false;
+  bool _pendingCallsLoad = false;
+  bool _pendingSessionsLoad = false;
+
   int? _activeChatId;
   int? get activeChatId => _activeChatId;
 
@@ -452,12 +456,26 @@ class TeleFastRepository extends ChangeNotifier {
   }
 
   void loadContacts() {
+    if (_authState is! AuthAuthorized) {
+      _pendingContactsLoad = true;
+      _loadingContacts = true;
+      notifyListeners();
+      return;
+    }
+    _pendingContactsLoad = false;
     _loadingContacts = true;
     notifyListeners();
     _safeSend('LoadContacts');
   }
 
   void loadCallHistory() {
+    if (_authState is! AuthAuthorized) {
+      _pendingCallsLoad = true;
+      _loadingCalls = true;
+      notifyListeners();
+      return;
+    }
+    _pendingCallsLoad = false;
     _loadingCalls = true;
     notifyListeners();
     _safeSend('LoadCallHistory');
@@ -472,6 +490,13 @@ class TeleFastRepository extends ChangeNotifier {
   }
 
   void loadActiveSessions() {
+    if (_authState is! AuthAuthorized) {
+      _pendingSessionsLoad = true;
+      _loadingSessions = true;
+      notifyListeners();
+      return;
+    }
+    _pendingSessionsLoad = false;
     _loadingSessions = true;
     notifyListeners();
     _safeSend('LoadActiveSessions');
@@ -580,6 +605,25 @@ class TeleFastRepository extends ChangeNotifier {
         _authState = next;
         if (next is AuthAuthorized) {
           _account = next.account;
+          if (_pendingContactsLoad) {
+            _pendingContactsLoad = false;
+            _safeSend('LoadContacts');
+          }
+          if (_pendingCallsLoad) {
+            _pendingCallsLoad = false;
+            _safeSend('LoadCallHistory');
+          }
+          if (_pendingSessionsLoad) {
+            _pendingSessionsLoad = false;
+            _safeSend('LoadActiveSessions');
+          }
+        } else if (next is! AuthConnecting) {
+          _loadingContacts = false;
+          _loadingCalls = false;
+          _loadingSessions = false;
+          _pendingContactsLoad = false;
+          _pendingCallsLoad = false;
+          _pendingSessionsLoad = false;
         }
         notifyListeners();
 
