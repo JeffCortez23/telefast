@@ -15,6 +15,10 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
     required this.secondaryText,
     required this.subtleBorder,
     required this.doodleTint,
+    required this.iosGroupedBg,
+    required this.iosCardBg,
+    required this.iosBarBg,
+    required this.iosSearchFill,
   });
 
   final Color chatBackground;
@@ -26,6 +30,10 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
   final Color secondaryText;
   final Color subtleBorder;
   final Color doodleTint;
+  final Color iosGroupedBg;
+  final Color iosCardBg;
+  final Color iosBarBg;
+  final Color iosSearchFill;
 
   @override
   TeleFastColors copyWith({
@@ -38,6 +46,10 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
     Color? secondaryText,
     Color? subtleBorder,
     Color? doodleTint,
+    Color? iosGroupedBg,
+    Color? iosCardBg,
+    Color? iosBarBg,
+    Color? iosSearchFill,
   }) {
     return TeleFastColors(
       chatBackground: chatBackground ?? this.chatBackground,
@@ -49,6 +61,10 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
       secondaryText: secondaryText ?? this.secondaryText,
       subtleBorder: subtleBorder ?? this.subtleBorder,
       doodleTint: doodleTint ?? this.doodleTint,
+      iosGroupedBg: iosGroupedBg ?? this.iosGroupedBg,
+      iosCardBg: iosCardBg ?? this.iosCardBg,
+      iosBarBg: iosBarBg ?? this.iosBarBg,
+      iosSearchFill: iosSearchFill ?? this.iosSearchFill,
     );
   }
 
@@ -73,12 +89,16 @@ class TeleFastColors extends ThemeExtension<TeleFastColors> {
       secondaryText: Color.lerp(secondaryText, other.secondaryText, t)!,
       subtleBorder: Color.lerp(subtleBorder, other.subtleBorder, t)!,
       doodleTint: Color.lerp(doodleTint, other.doodleTint, t)!,
+      iosGroupedBg: Color.lerp(iosGroupedBg, other.iosGroupedBg, t)!,
+      iosCardBg: Color.lerp(iosCardBg, other.iosCardBg, t)!,
+      iosBarBg: Color.lerp(iosBarBg, other.iosBarBg, t)!,
+      iosSearchFill: Color.lerp(iosSearchFill, other.iosSearchFill, t)!,
     );
   }
 }
 
 Color _onAccentFor(Color accent) =>
-    accent.computeLuminance() > 0.45 ? const Color(0xFF111827) : Colors.white;
+    accent.computeLuminance() > 0.58 ? const Color(0xFF111827) : Colors.white;
 
 ThemeData buildTeleFastTheme(
   TeleFastThemeMode mode, {
@@ -88,19 +108,22 @@ ThemeData buildTeleFastTheme(
   final effectiveMode = mode == TeleFastThemeMode.followSystem
       ? (platformBrightness == Brightness.light
           ? TeleFastThemeMode.light
-          : TeleFastThemeMode.zapFastDark)
+          : TeleFastThemeMode.iosOled)
       : mode;
 
   final overrideColor =
       accentOverride.argb != null ? Color(accentOverride.argb!) : null;
 
   switch (effectiveMode) {
-    case TeleFastThemeMode.zapFastDark:
+    // Authentic Telegram iOS Night (OLED Black + iOS Elevated Surfaces + Frosted Bars)
+    case TeleFastThemeMode.iosOled:
     case TeleFastThemeMode.followSystem:
-      final accent = overrideColor ?? const Color(0xFFF59E0B);
-      const bg = Color(0xFF0E1116);
-      const surface = Color(0xFF161B22);
-      final outgoing = Color.lerp(const Color(0xFF161B22), accent, 0.24)!;
+      final accent = overrideColor ?? const Color(0xFF0A84FF);
+      const bg = Color(0xFF000000);
+      const surface = Color(0xFF1C1C1E);
+      final outgoing = overrideColor == null
+          ? const Color(0xFF2B5278)
+          : Color.lerp(const Color(0xFF1C1C1E), accent, 0.42)!;
       return ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
@@ -110,34 +133,42 @@ ThemeData buildTeleFastTheme(
           onPrimary: _onAccentFor(accent),
           secondary: accent,
           surface: surface,
-          onSurface: const Color(0xFFF0F4F8),
+          onSurface: Colors.white,
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: surface,
-          foregroundColor: Color(0xFFF0F4F8),
+          backgroundColor: Color(0xCC121214),
+          foregroundColor: Colors.white,
           elevation: 0,
           scrolledUnderElevation: 0,
+          centerTitle: true,
         ),
         extensions: [
           TeleFastColors(
-            chatBackground: const Color(0xFF0B0E13),
-            bubbleIncoming: const Color(0xFF1C222B),
+            chatBackground: const Color(0xFF000000),
+            bubbleIncoming: const Color(0xFF1F1F21),
             bubbleOutgoing: outgoing,
-            bubbleTextIncoming: const Color(0xFFF0F4F8),
-            bubbleTextOutgoing: const Color(0xFFFFFBF2),
-            servicePillBg: const Color(0xB8161B22),
-            secondaryText: const Color(0xFF8B949E),
-            subtleBorder: const Color(0xFF262D37),
-            doodleTint: Colors.white.withValues(alpha: 0.035),
+            bubbleTextIncoming: Colors.white,
+            bubbleTextOutgoing: Colors.white,
+            servicePillBg: const Color(0xB31C1C1E),
+            secondaryText: const Color(0xFF8E8E93),
+            subtleBorder: const Color(0xFF2C2C2E),
+            doodleTint: Colors.white.withValues(alpha: 0.04),
+            iosGroupedBg: const Color(0xFF000000),
+            iosCardBg: const Color(0xFF1C1C1E),
+            iosBarBg: const Color(0xCC161618),
+            iosSearchFill: const Color(0xFF1C1C1E),
           ),
         ],
       );
 
+    // Authentic Telegram iOS Dark Blue ("Night Blue")
     case TeleFastThemeMode.telegramNight:
-      final accent = overrideColor ?? const Color(0xFF5288C1);
-      const bg = Color(0xFF0E1621);
-      const surface = Color(0xFF17212B);
-      final outgoing = Color.lerp(const Color(0xFF17212B), accent, 0.34)!;
+      final accent = overrideColor ?? const Color(0xFF5EB5F7);
+      const bg = Color(0xFF131B26);
+      const surface = Color(0xFF1C2733);
+      final outgoing = overrideColor == null
+          ? const Color(0xFF2B5278)
+          : Color.lerp(const Color(0xFF1C2733), accent, 0.38)!;
       return ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
@@ -147,33 +178,39 @@ ThemeData buildTeleFastTheme(
           onPrimary: _onAccentFor(accent),
           secondary: accent,
           surface: surface,
-          onSurface: const Color(0xFFF5F5F5),
+          onSurface: const Color(0xFFF5F7FA),
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: surface,
-          foregroundColor: Color(0xFFF5F5F5),
+          backgroundColor: Color(0xCC18222D),
+          foregroundColor: Color(0xFFF5F7FA),
           elevation: 0,
           scrolledUnderElevation: 0,
+          centerTitle: true,
         ),
         extensions: [
           TeleFastColors(
             chatBackground: const Color(0xFF0E1621),
             bubbleIncoming: const Color(0xFF182533),
             bubbleOutgoing: outgoing,
-            bubbleTextIncoming: const Color(0xFFF5F5F5),
+            bubbleTextIncoming: const Color(0xFFF5F7FA),
             bubbleTextOutgoing: Colors.white,
-            servicePillBg: const Color(0xB817212B),
+            servicePillBg: const Color(0xB81C2733),
             secondaryText: const Color(0xFF7F91A4),
-            subtleBorder: const Color(0xFF202B36),
-            doodleTint: Colors.white.withValues(alpha: 0.038),
+            subtleBorder: const Color(0xFF24303F),
+            doodleTint: Colors.white.withValues(alpha: 0.042),
+            iosGroupedBg: const Color(0xFF131B26),
+            iosCardBg: const Color(0xFF1C2733),
+            iosBarBg: const Color(0xCC18222D),
+            iosSearchFill: const Color(0xFF24303F),
           ),
         ],
       );
 
+    // Authentic Telegram iOS Day ("Classic Light")
     case TeleFastThemeMode.light:
-      final accent = overrideColor ?? const Color(0xFF3390EC);
+      final accent = overrideColor ?? const Color(0xFF007AFF);
       final outgoing = overrideColor == null
-          ? const Color(0xFFEEFFDE)
+          ? const Color(0xFFE1FEC6)
           : Color.lerp(Colors.white, accent, 0.16)!;
       return ThemeData(
         useMaterial3: true,
@@ -182,33 +219,116 @@ ThemeData buildTeleFastTheme(
         colorScheme: ColorScheme.light(
           primary: accent,
           onPrimary: _onAccentFor(accent),
-          surface: const Color(0xFFF7F8FA),
-          onSurface: const Color(0xFF111827),
+          surface: const Color(0xFFF7F7F8),
+          onSurface: const Color(0xFF000000),
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.white,
-          foregroundColor: Color(0xFF111827),
+          backgroundColor: Color(0xD9F7F7F8),
+          foregroundColor: Color(0xFF000000),
           elevation: 0,
-          scrolledUnderElevation: 0.5,
+          scrolledUnderElevation: 0,
+          centerTitle: true,
         ),
         extensions: [
           TeleFastColors(
-            chatBackground: const Color(0xFFE7EBF0),
+            chatBackground: const Color(0xFFDCE5EE),
             bubbleIncoming: Colors.white,
             bubbleOutgoing: outgoing,
-            bubbleTextIncoming: const Color(0xFF111827),
-            bubbleTextOutgoing: const Color(0xFF111827),
-            servicePillBg: const Color(0xC0D3DCE6),
-            secondaryText: const Color(0xFF6B7280),
-            subtleBorder: const Color(0xFFE5E7EB),
+            bubbleTextIncoming: const Color(0xFF000000),
+            bubbleTextOutgoing: const Color(0xFF000000),
+            servicePillBg: const Color(0xB39EB2C5),
+            secondaryText: const Color(0xFF8E8E93),
+            subtleBorder: const Color(0xFFD1D1D6),
             doodleTint: Colors.black.withValues(alpha: 0.045),
+            iosGroupedBg: const Color(0xFFF2F2F7),
+            iosCardBg: Colors.white,
+            iosBarBg: const Color(0xD9F7F7F8),
+            iosSearchFill: const Color(0xFFE5E5EA),
           ),
         ],
       );
   }
 }
 
-/// Lightweight ZapFast/Telegram vector doodle wallpaper painter (0 texture RAM).
+/// Telegram iOS message bubble painter with authentic curved bottom corner tail.
+class IosBubblePainter extends CustomPainter {
+  const IosBubblePainter({
+    required this.color,
+    required this.outgoing,
+    required this.radius,
+    required this.showTail,
+  });
+
+  final Color color;
+  final bool outgoing;
+  final double radius;
+  final bool showTail;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final r = radius
+        .clamp(8.0, math.min(size.width / 2, size.height / 2))
+        .toDouble();
+    final w = size.width;
+    final h = size.height;
+
+    if (!showTail) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), Radius.circular(r)),
+        paint,
+      );
+      return;
+    }
+
+    const tailW = 6.0;
+    final path = Path();
+    if (outgoing) {
+      final right = w - tailW;
+      path.moveTo(r, 0);
+      path.lineTo(right - r, 0);
+      path.quadraticBezierTo(right, 0, right, r);
+      path.lineTo(right, h - 10);
+      // Curved iOS outgoing tail
+      path.quadraticBezierTo(right, h - 2, w, h);
+      path.quadraticBezierTo(right - 4, h, right - 10, h - 2);
+      path.quadraticBezierTo(right - 13, h, right - r, h);
+      path.lineTo(r, h);
+      path.quadraticBezierTo(0, h, 0, h - r);
+      path.lineTo(0, r);
+      path.quadraticBezierTo(0, 0, r, 0);
+      path.close();
+    } else {
+      const left = tailW;
+      path.moveTo(left + r, 0);
+      path.lineTo(w - r, 0);
+      path.quadraticBezierTo(w, 0, w, r);
+      path.lineTo(w, h - r);
+      path.quadraticBezierTo(w, h, w - r, h);
+      path.lineTo(left + r, h);
+      path.quadraticBezierTo(left + 13, h, left + 10, h - 2);
+      // Curved iOS incoming tail
+      path.quadraticBezierTo(left + 4, h, 0, h);
+      path.quadraticBezierTo(left, h - 2, left, h - 10);
+      path.lineTo(left, r);
+      path.quadraticBezierTo(left, 0, left + r, 0);
+      path.close();
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant IosBubblePainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.outgoing != outgoing ||
+      oldDelegate.radius != radius ||
+      oldDelegate.showTail != showTail;
+}
+
+/// Lightweight Telegram iOS vector doodle wallpaper painter (0 texture RAM).
 class DoodleWallpaperPainter extends CustomPainter {
   const DoodleWallpaperPainter({required this.tint});
 
@@ -219,7 +339,7 @@ class DoodleWallpaperPainter extends CustomPainter {
     final paint = Paint()
       ..color = tint
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
+      ..strokeWidth = 1.35
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
@@ -235,11 +355,10 @@ class DoodleWallpaperPainter extends CustomPainter {
 
         canvas.save();
         canvas.translate(cx, cy);
-        canvas.rotate(((r + c) % 3 - 1) * 0.25);
+        canvas.rotate(((r + c) % 3 - 1) * 0.24);
 
         switch (kind) {
           case 0:
-            // Tiny paper plane
             final plane = Path()
               ..moveTo(-10, 0)
               ..lineTo(10, -7)
@@ -248,7 +367,6 @@ class DoodleWallpaperPainter extends CustomPainter {
               ..close();
             canvas.drawPath(plane, paint);
           case 1:
-            // Tiny lightning bolt
             final bolt = Path()
               ..moveTo(2, -10)
               ..lineTo(-5, 1)
@@ -259,7 +377,6 @@ class DoodleWallpaperPainter extends CustomPainter {
               ..close();
             canvas.drawPath(bolt, paint);
           case 2:
-            // Rounded chat bubble outline
             canvas.drawRRect(
               RRect.fromRectAndRadius(
                 const Rect.fromLTWH(-9, -6, 18, 12),
@@ -268,7 +385,6 @@ class DoodleWallpaperPainter extends CustomPainter {
               paint,
             );
           default:
-            // 4-point sparkle
             final star = Path();
             for (var i = 0; i < 4; i++) {
               final a = i * math.pi / 2;

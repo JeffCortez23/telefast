@@ -6,7 +6,7 @@ import 'data/repositories/telefast_repository.dart';
 import 'domain/models/telefast_models.dart';
 import 'ui/core/theme.dart';
 import 'ui/features/auth/views/login_screen.dart';
-import 'ui/features/chats/views/chats_screen.dart';
+import 'ui/features/shell/ios_tab_shell.dart';
 
 const int _envApiId = int.fromEnvironment('API_ID', defaultValue: 0);
 const String _envApiHash = String.fromEnvironment('API_HASH', defaultValue: '');
@@ -40,7 +40,7 @@ class _TeleFastMobileAppState extends State<TeleFastMobileApp> {
       _messengerKey.currentState?.showSnackBar(
         SnackBar(
           content: Text(notice.message),
-          backgroundColor: notice.isError ? const Color(0xFFDC2626) : null,
+          backgroundColor: notice.isError ? const Color(0xFFFF3B30) : null,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -78,7 +78,7 @@ class _TeleFastMobileAppState extends State<TeleFastMobileApp> {
             platformBrightness: platformBrightness,
           ),
           home: isAuthorized
-              ? ChatsScreen(repository: _repo)
+              ? IosTabShell(repository: _repo)
               : LoginScreen(repository: _repo),
         );
       },

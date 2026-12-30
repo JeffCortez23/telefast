@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:ui';
 
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
@@ -7,10 +10,14 @@ import '../../../../domain/models/telefast_models.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../conversation/views/conversation_screen.dart';
-import '../../settings/views/settings_screen.dart';
 import 'drawer_modals.dart';
 import 'forum_topics_screen.dart';
 
+/// Authentic Telegram iOS Chats screen:
+/// - Frosted navigation bar (`Edit` · `Chats` · Compose)
+/// - Rounded iOS Search bar + Unread quick filter
+/// - Telegram iOS Folder underline tabs + Archived Chats row
+/// - Swipe-right (Pin / Read) & Swipe-left (Mute / Archive) + Draft indicator
 class ChatsScreen extends StatefulWidget {
   const ChatsScreen({super.key, required this.repository});
 
@@ -22,11 +29,11 @@ class ChatsScreen extends StatefulWidget {
 
 class _ChatsScreenState extends State<ChatsScreen> {
   final _searchController = TextEditingController();
-  bool _searching = false;
   bool _unreadOnly = false;
-  bool _drawerAccountExpanded = false;
+  bool _editMode = false;
   String _query = '';
   int? _selectedFolderId; // null = All, -1 = Archived
+  final Set<int> _selectedForEdit = {};
   StreamSubscription<CreatedChatNotice>? _createdSub;
 
   @override
@@ -84,11 +91,12 @@ class _ChatsScreenState extends State<ChatsScreen> {
   }
 
   int _unreadCountForFolder(TeleFastRepository repo, ChatFolder? folder) {
+    final ignoreMuted = repo.neko.ignoreMutedCount;
     var total = 0;
     for (final d in repo.dialogs) {
       final matches = folder == null ? !d.archived : folder.matches(d);
-      if (matches && d.unreadCount > 0 && !d.muted) {
-        total += d.unreadCount;
+      if (matches && d.unreadCount > 0 && (!ignoreMuted || !d.muted)) {
+        total += 1;
       }
     }
     return total;
@@ -117,6 +125,14 @@ class _ChatsScreenState extends State<ChatsScreen> {
   }
 
   void _openChat(DialogSummary dialog) {
+    if (_editMode) {
+      setState(() {
+        if (!_selectedForEdit.add(dialog.peerId)) {
+          _selectedForEdit.remove(dialog.peerId);
+        }
+      });
+      return;
+    }
     if (dialog.isForum) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -139,54 +155,109 @@ class _ChatsScreenState extends State<ChatsScreen> {
     );
   }
 
-  void _showChatContextMenu(DialogSummary d) {
-    showModalBottomSheet<void>(
+  void _showComposeSheet() {
+    final repo = widget.repository;
+    showCupertinoModalPopup<void>(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(
-                d.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-              ),
-              title: Text(d.pinned ? 'Unpin chat' : 'Pin to top'),
-              onTap: () {
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('New Message'),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ContactsScreen(repository: repo),
+                ),
+              );
+            },
+            child: const Text('New Private Chat (Contacts)'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NewGroupScreen(repository: repo),
+                ),
+              );
+            },
+            child: const Text('New Group'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NewChannelScreen(repository: repo),
+                ),
+              );
+            },
+            child: const Text('New Channel'),
+          ),
+          if (repo.account != null)
+            CupertinoActionSheetAction(
+              onPressed: () {
                 Navigator.pop(ctx);
-                widget.repository.togglePinDialog(d.peerId, !d.pinned);
+                final saved = repo.dialogById(repo.account!.id);
+                if (saved != null) _openChat(saved);
               },
+              child: const Text('Saved Messages'),
             ),
-            ListTile(
-              leading: Icon(
-                d.muted ? Icons.notifications_active_rounded : Icons.notifications_off_rounded,
-              ),
-              title: Text(d.muted ? 'Unmute notifications' : 'Mute notifications'),
-              onTap: () {
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+  }
+
+  void _showChatContextMenu(DialogSummary d) {
+    HapticFeedback.mediumImpact();
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(d.title),
+        message: widget.repository.neko.showIds
+            ? Text('Peer ID: ${d.peerId}')
+            : null,
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.repository.togglePinDialog(d.peerId, !d.pinned);
+            },
+            child: Text(d.pinned ? 'Unpin' : 'Pin'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.repository.toggleMuteDialog(d.peerId, !d.muted);
+            },
+            child: Text(d.muted ? 'Unmute' : 'Mute'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.repository.toggleArchiveDialog(d.peerId, !d.archived);
+            },
+            child: Text(d.archived ? 'Unarchive' : 'Archive'),
+          ),
+          if (d.unreadCount > 0)
+            CupertinoActionSheetAction(
+              onPressed: () {
                 Navigator.pop(ctx);
-                widget.repository.toggleMuteDialog(d.peerId, !d.muted);
+                widget.repository.markAsRead(d.peerId);
               },
+              child: const Text('Mark as Read'),
             ),
-            ListTile(
-              leading: Icon(
-                d.archived ? Icons.unarchive_rounded : Icons.archive_rounded,
-              ),
-              title: Text(d.archived ? 'Unarchive chat' : 'Archive chat'),
-              onTap: () {
-                Navigator.pop(ctx);
-                widget.repository.toggleArchiveDialog(d.peerId, !d.archived);
-              },
-            ),
-            if (d.unreadCount > 0)
-              ListTile(
-                leading: const Icon(Icons.done_all_rounded),
-                title: const Text('Mark as read'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  widget.repository.markAsRead(d.peerId);
-                },
-              ),
-          ],
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
         ),
       ),
     );
@@ -198,79 +269,227 @@ class _ChatsScreenState extends State<ChatsScreen> {
     final theme = Theme.of(context);
     final colors = theme.extension<TeleFastColors>()!;
     final filtered = _filteredDialogs(repo);
-    final archivedCount = repo.dialogs.where((d) => d.archived).length;
+    final archivedDialogs = repo.dialogs.where((d) => d.archived).toList();
     final compact = repo.settings.compactChatList;
     final use24h = repo.settings.use24hTime;
     final showBadges = repo.settings.showUnreadBadges;
+    final showArchiveBanner = _selectedFolderId == null &&
+        _query.isEmpty &&
+        !_unreadOnly &&
+        archivedDialogs.isNotEmpty;
 
     return Scaffold(
-      drawer: _buildDrawer(context, repo, colors),
-      appBar: AppBar(
-        title: _searching
-            ? TextField(
-                controller: _searchController,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Search chats...',
-                  border: InputBorder.none,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(48),
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: repo.neko.transparentBars ? 22 : 0,
+              sigmaY: repo.neko.transparentBars ? 22 : 0,
+            ),
+            child: AppBar(
+              toolbarHeight: 48,
+              backgroundColor: repo.neko.transparentBars
+                  ? colors.iosBarBg
+                  : theme.colorScheme.surface,
+              leadingWidth: 78,
+              leading: _selectedFolderId == -1
+                  ? TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.only(left: 6),
+                      ),
+                      icon: Icon(
+                        CupertinoIcons.back,
+                        size: 20,
+                        color: theme.colorScheme.primary,
+                      ),
+                      label: Text(
+                        'Chats',
+                        style: TextStyle(
+                          color: theme.colorScheme.primary,
+                          fontSize: 15,
+                        ),
+                      ),
+                      onPressed: () => setState(() => _selectedFolderId = null),
+                    )
+                  : TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _editMode = !_editMode;
+                          _selectedForEdit.clear();
+                        });
+                      },
+                      child: Text(
+                        _editMode ? 'Done' : 'Edit',
+                        style: TextStyle(
+                          color: theme.colorScheme.primary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+              title: Text(
+                _selectedFolderId == -1
+                    ? 'Archived Chats'
+                    : _editMode && _selectedForEdit.isNotEmpty
+                        ? '${_selectedForEdit.length} Selected'
+                        : 'Chats',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
                 ),
-                onChanged: (v) => setState(() => _query = v),
-              )
-            : Text(
-                _selectedFolderId == -1 ? 'Archived Chats' : 'TeleFast',
-                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-        actions: [
-          if (_selectedFolderId == -1)
-            IconButton(
-              tooltip: 'Back to All chats',
-              icon: const Icon(Icons.arrow_back_rounded),
-              onPressed: () => setState(() => _selectedFolderId = null),
+              actions: [
+                if (_editMode && _selectedForEdit.isNotEmpty) ...[
+                  IconButton(
+                    tooltip: 'Mark selected as read',
+                    icon: Icon(
+                      CupertinoIcons.checkmark_alt_circle,
+                      color: theme.colorScheme.primary,
+                    ),
+                    onPressed: () {
+                      for (final id in _selectedForEdit) {
+                        repo.markAsRead(id);
+                      }
+                      setState(() {
+                        _editMode = false;
+                        _selectedForEdit.clear();
+                      });
+                    },
+                  ),
+                  IconButton(
+                    tooltip: 'Archive selected',
+                    icon: Icon(
+                      CupertinoIcons.archivebox,
+                      color: theme.colorScheme.primary,
+                    ),
+                    onPressed: () {
+                      for (final id in _selectedForEdit) {
+                        repo.toggleArchiveDialog(id, true);
+                      }
+                      setState(() {
+                        _editMode = false;
+                        _selectedForEdit.clear();
+                      });
+                    },
+                  ),
+                ] else
+                  IconButton(
+                    tooltip: 'New Message',
+                    icon: Icon(
+                      CupertinoIcons.square_pencil,
+                      color: theme.colorScheme.primary,
+                      size: 22,
+                    ),
+                    onPressed: _showComposeSheet,
+                  ),
+              ],
             ),
-          IconButton(
-            tooltip: _unreadOnly ? 'Show all' : 'Filter unread',
-            icon: Icon(
-              _unreadOnly
-                  ? Icons.mark_chat_unread_rounded
-                  : Icons.mark_chat_unread_outlined,
-              color: _unreadOnly ? theme.colorScheme.primary : null,
-            ),
-            onPressed: () => setState(() => _unreadOnly = !_unreadOnly),
           ),
-          IconButton(
-            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
-            onPressed: () {
-              setState(() {
-                _searching = !_searching;
-                if (!_searching) {
-                  _query = '';
-                  _searchController.clear();
-                }
-              });
-            },
-          ),
-        ],
+        ),
       ),
       body: Column(
         children: [
-          if (repo.folders.isNotEmpty || archivedCount > 0)
-            _buildFolderTabs(repo, colors, archivedCount, showBadges),
+          // Telegram iOS Search bar + Unread quick pill
+          Container(
+            color: theme.scaffoldBackgroundColor,
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: colors.iosSearchFill,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: TextField(
+                      controller: _searchController,
+                      onChanged: (v) => setState(() => _query = v),
+                      style: const TextStyle(fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'Search for messages or users',
+                        hintStyle: TextStyle(
+                          color: colors.secondaryText,
+                          fontSize: 14.5,
+                        ),
+                        prefixIcon: Icon(
+                          CupertinoIcons.search,
+                          size: 18,
+                          color: colors.secondaryText,
+                        ),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 34,
+                        ),
+                        suffixIcon: _query.isNotEmpty
+                            ? IconButton(
+                                padding: EdgeInsets.zero,
+                                icon: Icon(
+                                  CupertinoIcons.clear_circled_solid,
+                                  size: 17,
+                                  color: colors.secondaryText,
+                                ),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _query = '');
+                                },
+                              )
+                            : null,
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setState(() => _unreadOnly = !_unreadOnly),
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: _unreadOnly
+                          ? theme.colorScheme.primary
+                          : colors.iosSearchFill,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      CupertinoIcons.line_horizontal_3_decrease,
+                      size: 18,
+                      color: _unreadOnly
+                          ? theme.colorScheme.onPrimary
+                          : colors.secondaryText,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Telegram iOS Folder Underline Tabs
+          if (repo.neko.showFoldersOnTop && repo.folders.isNotEmpty && _selectedFolderId != -1)
+            _buildIosFolderTabs(repo, colors, showBadges),
+
+          // Virtualized Chat List
           Expanded(
-            child: filtered.isEmpty
+            child: filtered.isEmpty && !showArchiveBanner
                 ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (repo.dialogs.isEmpty) ...[
-                          const CircularProgressIndicator(strokeWidth: 2.5),
+                          const CupertinoActivityIndicator(radius: 14),
                           const SizedBox(height: 14),
                           Text(
-                            'Syncing chats via MTProto...',
+                            'Syncing chats via Rust MTProto...',
                             style: TextStyle(color: colors.secondaryText),
                           ),
                         ] else ...[
                           Icon(
-                            Icons.chat_bubble_outline_rounded,
+                            CupertinoIcons.chat_bubble_2,
                             size: 44,
                             color: colors.secondaryText,
                           ),
@@ -284,70 +503,160 @@ class _ChatsScreenState extends State<ChatsScreen> {
                     ),
                   )
                 : ListView.separated(
-                    itemCount: filtered.length,
+                    padding: const EdgeInsets.only(bottom: 84),
+                    itemCount: filtered.length + (showArchiveBanner ? 1 : 0),
                     separatorBuilder: (_, _) => Divider(
-                      height: 1,
-                      indent: compact ? 68 : 78,
-                      color: colors.subtleBorder.withValues(alpha: 0.6),
+                      height: 0.5,
+                      indent: compact ? 70 : 80,
+                      color: colors.subtleBorder.withValues(alpha: 0.65),
                     ),
                     itemBuilder: (context, index) {
-                      final d = filtered[index];
+                      if (showArchiveBanner && index == 0) {
+                        return _ArchivedRow(
+                          count: archivedDialogs.length,
+                          preview: archivedDialogs
+                              .take(3)
+                              .map((d) => d.title)
+                              .join(', '),
+                          colors: colors,
+                          onTap: () => setState(() => _selectedFolderId = -1),
+                        );
+                      }
+                      final d = filtered[index - (showArchiveBanner ? 1 : 0)];
                       repo.requestAvatarIfNeeded(d.peerId, d.avatarPath);
-                      return _DialogRow(
+                      final draft = repo.draftFor(d.peerId);
+
+                      final row = _IosDialogRow(
                         dialog: d,
+                        draft: draft,
                         compact: compact,
                         showUnreadBadge: showBadges,
+                        editMode: _editMode,
+                        selectedForEdit: _selectedForEdit.contains(d.peerId),
                         timeText: _formatTime(d.lastMessageDate, use24h),
                         colors: colors,
                         onTap: () => _openChat(d),
                         onLongPress: () => _showChatContextMenu(d),
+                      );
+
+                      if (_editMode) return row;
+
+                      // Authentic Telegram iOS Swipe Actions (right = Pin/Read, left = Mute/Archive)
+                      return Dismissible(
+                        key: ValueKey('chat-${d.peerId}'),
+                        background: Container(
+                          color: const Color(0xFF007AFF),
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.only(left: 22),
+                          child: Row(
+                            children: [
+                              Icon(
+                                d.unreadCount > 0
+                                    ? CupertinoIcons.chat_bubble_fill
+                                    : (d.pinned
+                                        ? CupertinoIcons.pin_slash_fill
+                                        : CupertinoIcons.pin_fill),
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                d.unreadCount > 0
+                                    ? 'Read'
+                                    : (d.pinned ? 'Unpin' : 'Pin'),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        secondaryBackground: Container(
+                          color: d.archived
+                              ? const Color(0xFF34C759)
+                              : const Color(0xFFFF9500),
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 22),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text(
+                                d.archived ? 'Unarchive' : 'Mute',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(
+                                d.archived
+                                    ? CupertinoIcons.tray_arrow_up_fill
+                                    : (d.muted
+                                        ? CupertinoIcons.bell_fill
+                                        : CupertinoIcons.bell_slash_fill),
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ],
+                          ),
+                        ),
+                        confirmDismiss: (dir) async {
+                          HapticFeedback.lightImpact();
+                          if (dir == DismissDirection.startToEnd) {
+                            if (d.unreadCount > 0) {
+                              repo.markAsRead(d.peerId);
+                            } else {
+                              repo.togglePinDialog(d.peerId, !d.pinned);
+                            }
+                          } else {
+                            if (d.archived) {
+                              repo.toggleArchiveDialog(d.peerId, false);
+                            } else {
+                              repo.toggleMuteDialog(d.peerId, !d.muted);
+                            }
+                          }
+                          return false;
+                        },
+                        child: row,
                       );
                     },
                   ),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        tooltip: 'New Message (Contacts)',
-        onPressed: () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => ContactsScreen(repository: repo),
-            ),
-          );
-        },
-        child: const Icon(Icons.edit_rounded),
-      ),
     );
   }
 
-  Widget _buildFolderTabs(
+  Widget _buildIosFolderTabs(
     TeleFastRepository repo,
     TeleFastColors colors,
-    int archivedCount,
     bool showBadges,
   ) {
-    final theme = Theme.of(context);
     final allUnread = showBadges ? _unreadCountForFolder(repo, null) : 0;
 
     return Container(
-      height: 46,
+      height: 40,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(bottom: BorderSide(color: colors.subtleBorder)),
+        border: Border(
+          bottom: BorderSide(
+            color: colors.subtleBorder.withValues(alpha: 0.7),
+            width: 0.5,
+          ),
+        ),
       ),
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         children: [
-          _FolderChip(
-            label: 'All',
+          _IosFolderTab(
+            label: 'All Chats',
             unreadCount: allUnread,
             selected: _selectedFolderId == null,
             onTap: () => setState(() => _selectedFolderId = null),
           ),
           for (final folder in repo.folders)
-            _FolderChip(
+            _IosFolderTab(
               label: folder.emoticon != null && folder.emoticon!.isNotEmpty
                   ? '${folder.emoticon} ${folder.title}'
                   : folder.title,
@@ -355,277 +664,14 @@ class _ChatsScreenState extends State<ChatsScreen> {
               selected: _selectedFolderId == folder.id,
               onTap: () => setState(() => _selectedFolderId = folder.id),
             ),
-          if (archivedCount > 0)
-            _FolderChip(
-              label: 'Archive ($archivedCount)',
-              unreadCount: 0,
-              selected: _selectedFolderId == -1,
-              onTap: () => setState(() => _selectedFolderId = -1),
-            ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildDrawer(
-    BuildContext context,
-    TeleFastRepository repo,
-    TeleFastColors colors,
-  ) {
-    final theme = Theme.of(context);
-    final acc = repo.account;
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(20, 20, 14, 16),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surface,
-                border: Border(bottom: BorderSide(color: colors.subtleBorder)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.pop(context);
-                          showMyProfileSheet(context, repo);
-                        },
-                        child: AvatarView(
-                          peerId: acc?.id ?? 0,
-                          title: acc?.displayName ?? 'TeleFast',
-                          avatarPath: acc?.avatarPath,
-                          radius: 29,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Toggle Night Mode',
-                        icon: Icon(
-                          isDark
-                              ? Icons.light_mode_rounded
-                              : Icons.dark_mode_rounded,
-                        ),
-                        onPressed: () {
-                          repo.setThemeMode(
-                            isDark
-                                ? TeleFastThemeMode.light
-                                : TeleFastThemeMode.zapFastDark,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  InkWell(
-                    onTap: () => setState(
-                      () => _drawerAccountExpanded = !_drawerAccountExpanded,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                acc?.displayName ?? 'TeleFast Account',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (acc?.username != null &&
-                                  acc!.username!.isNotEmpty)
-                                Text(
-                                  '@${acc.username}',
-                                  style: TextStyle(
-                                    color: colors.secondaryText,
-                                    fontSize: 13,
-                                  ),
-                                )
-                              else if (acc?.phone != null &&
-                                  acc!.phone!.isNotEmpty)
-                                Text(
-                                  '+${acc.phone}',
-                                  style: TextStyle(
-                                    color: colors.secondaryText,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        Icon(
-                          _drawerAccountExpanded
-                              ? Icons.keyboard_arrow_up_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          color: colors.secondaryText,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_drawerAccountExpanded && acc != null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: theme.scaffoldBackgroundColor,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.verified_user_rounded,
-                            size: 16,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'ID ${acc.id} · MTProto active',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.secondaryText,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.account_circle_outlined),
-                    title: const Text('My Profile'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      showMyProfileSheet(context, repo);
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.group_add_outlined),
-                    title: const Text('New Group'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => NewGroupScreen(repository: repo),
-                        ),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.campaign_outlined),
-                    title: const Text('New Channel'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => NewChannelScreen(repository: repo),
-                        ),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.person_outline_rounded),
-                    title: const Text('Contacts'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => ContactsScreen(repository: repo),
-                        ),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.call_outlined),
-                    title: const Text('Calls'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => CallsScreen(repository: repo),
-                        ),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.bookmark_border_rounded),
-                    title: const Text('Saved Messages'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      if (acc != null) {
-                        final saved = repo.dialogById(acc.id);
-                        if (saved != null) _openChat(saved);
-                      }
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.archive_outlined),
-                    title: const Text('Archived Chats'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      setState(() => _selectedFolderId = -1);
-                    },
-                  ),
-                  const Divider(height: 16),
-                  ListTile(
-                    leading: const Icon(Icons.settings_outlined),
-                    title: const Text('Settings'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SettingsScreen(repository: repo),
-                        ),
-                      );
-                    },
-                  ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.dark_mode_outlined),
-                    title: const Text('Night Mode'),
-                    value: isDark,
-                    onChanged: (v) {
-                      repo.setThemeMode(
-                        v
-                            ? TeleFastThemeMode.zapFastDark
-                            : TeleFastThemeMode.light,
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                'TeleFast Mobile v${repo.coreVersion} · Rust MTProto Core',
-                style: TextStyle(color: colors.secondaryText, fontSize: 12),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
 }
 
-class _FolderChip extends StatelessWidget {
-  const _FolderChip({
+class _IosFolderTab extends StatelessWidget {
+  const _IosFolderTab({
     required this.label,
     required this.unreadCount,
     required this.selected,
@@ -640,69 +686,150 @@ class _FolderChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.primary.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(16),
+    final colors = theme.extension<TeleFastColors>()!;
+    final textColor = selected ? theme.colorScheme.primary : colors.secondaryText;
+
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected ? theme.colorScheme.primary : Colors.transparent,
+              width: 2.5,
+            ),
           ),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
+        ),
+        alignment: Alignment.center,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: textColor,
+              ),
+            ),
+            if (unreadCount > 0) ...[
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+                decoration: BoxDecoration(
                   color: selected
-                      ? theme.colorScheme.onPrimary
-                      : theme.colorScheme.onSurface,
+                      ? theme.colorScheme.primary
+                      : colors.secondaryText.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  unreadCount > 99 ? '99+' : '$unreadCount',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? theme.colorScheme.onPrimary : Colors.white,
+                  ),
                 ),
               ),
-              if (unreadCount > 0) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? theme.colorScheme.onPrimary.withValues(alpha: 0.22)
-                        : theme.colorScheme.primary,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    unreadCount > 99 ? '99+' : '$unreadCount',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: theme.colorScheme.onPrimary,
-                    ),
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _DialogRow extends StatelessWidget {
-  const _DialogRow({
+class _ArchivedRow extends StatelessWidget {
+  const _ArchivedRow({
+    required this.count,
+    required this.preview,
+    required this.colors,
+    required this.onTap,
+  });
+
+  final int count;
+  final String preview;
+  final TeleFastColors colors;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 26,
+              backgroundColor: colors.secondaryText.withValues(alpha: 0.25),
+              child: Icon(
+                CupertinoIcons.archivebox_fill,
+                color: colors.secondaryText,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Archived Chats',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.secondaryText.withValues(alpha: 0.3),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '$count',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    preview,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, color: colors.secondaryText),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IosDialogRow extends StatelessWidget {
+  const _IosDialogRow({
     required this.dialog,
+    required this.draft,
     required this.compact,
     required this.showUnreadBadge,
+    required this.editMode,
+    required this.selectedForEdit,
     required this.timeText,
     required this.colors,
     required this.onTap,
@@ -710,8 +837,11 @@ class _DialogRow extends StatelessWidget {
   });
 
   final DialogSummary dialog;
+  final String draft;
   final bool compact;
   final bool showUnreadBadge;
+  final bool editMode;
+  final bool selectedForEdit;
   final String timeText;
   final TeleFastColors colors;
   final VoidCallback onTap;
@@ -720,21 +850,36 @@ class _DialogRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasDraft = draft.trim().isNotEmpty;
+
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: 14,
-          vertical: compact ? 7 : 10,
+          vertical: compact ? 7 : 9.5,
         ),
         child: Row(
           children: [
+            if (editMode)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Icon(
+                  selectedForEdit
+                      ? CupertinoIcons.check_mark_circled_solid
+                      : CupertinoIcons.circle,
+                  color: selectedForEdit
+                      ? theme.colorScheme.primary
+                      : colors.secondaryText,
+                  size: 22,
+                ),
+              ),
             AvatarView(
               peerId: dialog.peerId,
               title: dialog.title,
               avatarPath: dialog.avatarPath,
-              radius: compact ? 22 : 26,
+              radius: compact ? 23 : 27,
               online: dialog.online,
             ),
             const SizedBox(width: 12),
@@ -748,8 +893,8 @@ class _DialogRow extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(right: 4),
                           child: Icon(
-                            Icons.forum_rounded,
-                            size: 15,
+                            CupertinoIcons.rectangle_stack_fill,
+                            size: 14,
                             color: theme.colorScheme.primary,
                           ),
                         )
@@ -757,8 +902,8 @@ class _DialogRow extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(right: 4),
                           child: Icon(
-                            Icons.group_rounded,
-                            size: 16,
+                            CupertinoIcons.person_2_fill,
+                            size: 14,
                             color: colors.secondaryText,
                           ),
                         )
@@ -766,8 +911,8 @@ class _DialogRow extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(right: 4),
                           child: Icon(
-                            Icons.campaign_rounded,
-                            size: 16,
+                            CupertinoIcons.speaker_2_fill,
+                            size: 13.5,
                             color: colors.secondaryText,
                           ),
                         ),
@@ -777,8 +922,9 @@ class _DialogRow extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: compact ? 14.5 : 15.5,
+                            fontSize: compact ? 15 : 16,
                             fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
                           ),
                         ),
                       ),
@@ -786,7 +932,7 @@ class _DialogRow extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(left: 4),
                           child: Icon(
-                            Icons.verified_rounded,
+                            CupertinoIcons.checkmark_seal_fill,
                             size: 15,
                             color: theme.colorScheme.primary,
                           ),
@@ -795,8 +941,8 @@ class _DialogRow extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(left: 4),
                           child: Icon(
-                            Icons.volume_off_rounded,
-                            size: 14,
+                            CupertinoIcons.speaker_slash_fill,
+                            size: 13,
                             color: colors.secondaryText,
                           ),
                         ),
@@ -804,7 +950,7 @@ class _DialogRow extends StatelessWidget {
                       Text(
                         timeText,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           color: colors.secondaryText,
                         ),
                       ),
@@ -812,39 +958,66 @@ class _DialogRow extends StatelessWidget {
                   ),
                   SizedBox(height: compact ? 2 : 4),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Expanded(
-                        child: Text(
-                          dialog.lastMessageText.isEmpty
-                              ? 'No messages yet'
-                              : dialog.lastMessageText.replaceAll('\n', ' '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: compact ? 12.8 : 13.5,
-                            color: colors.secondaryText,
-                          ),
-                        ),
+                        child: hasDraft
+                            ? Text.rich(
+                                TextSpan(
+                                  children: [
+                                    const TextSpan(
+                                      text: 'Draft: ',
+                                      style: TextStyle(
+                                        color: Color(0xFFFF3B30),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: draft.replaceAll('\n', ' '),
+                                      style: TextStyle(
+                                        color: colors.secondaryText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: compact ? 13.5 : 14.5,
+                                ),
+                              )
+                            : Text(
+                                dialog.lastMessageText.isEmpty
+                                    ? 'No messages yet'
+                                    : dialog.lastMessageText.replaceAll('\n', ' '),
+                                maxLines: compact ? 1 : 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: compact ? 13.5 : 14.2,
+                                  height: 1.25,
+                                  color: colors.secondaryText,
+                                ),
+                              ),
                       ),
-                      if (dialog.pinned)
+                      if (dialog.pinned && dialog.unreadCount == 0)
                         Padding(
                           padding: const EdgeInsets.only(left: 6),
                           child: Icon(
-                            Icons.push_pin_rounded,
-                            size: 15,
+                            CupertinoIcons.pin_fill,
+                            size: 14,
                             color: colors.secondaryText,
                           ),
                         ),
                       if (showUnreadBadge && dialog.unreadCount > 0)
                         Container(
-                          margin: const EdgeInsets.only(left: 6),
+                          margin: const EdgeInsets.only(left: 8),
                           padding: const EdgeInsets.symmetric(
                             horizontal: 7,
-                            vertical: 2,
+                            vertical: 2.5,
                           ),
                           decoration: BoxDecoration(
                             color: dialog.muted
-                                ? colors.secondaryText.withValues(alpha: 0.45)
+                                ? colors.secondaryText.withValues(alpha: 0.42)
                                 : theme.colorScheme.primary,
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -853,8 +1026,8 @@ class _DialogRow extends StatelessWidget {
                                 ? '999+'
                                 : '${dialog.unreadCount}',
                             style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
                               color: dialog.muted
                                   ? Colors.white
                                   : theme.colorScheme.onPrimary,

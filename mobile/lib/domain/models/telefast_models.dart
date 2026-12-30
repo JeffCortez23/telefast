@@ -3,10 +3,10 @@ import 'dart:io';
 enum PeerKind { user, group, channel }
 
 enum TeleFastThemeMode {
-  followSystem('Follow system', 'FollowSystem'),
-  zapFastDark('ZapFast Dark', 'ZapFastDark'),
+  followSystem('System', 'FollowSystem'),
+  iosOled('iOS Night (OLED)', 'ZapFastDark'),
   telegramNight('Telegram Night', 'TelegramNight'),
-  light('Light', 'Light');
+  light('iOS Day', 'Light');
 
   const TeleFastThemeMode(this.label, this.rustValue);
   final String label;
@@ -17,19 +17,19 @@ enum TeleFastThemeMode {
       'FollowSystem' => TeleFastThemeMode.followSystem,
       'TelegramNight' => TeleFastThemeMode.telegramNight,
       'Light' => TeleFastThemeMode.light,
-      _ => TeleFastThemeMode.zapFastDark,
+      _ => TeleFastThemeMode.iosOled,
     };
   }
 }
 
 enum AccentOverrideChoice {
-  themeDefault('Default', 'ThemeDefault', null),
-  telegramBlue('Blue', 'TelegramBlue', 0xFF3390EC),
-  amber('Amber', 'Amber', 0xFFF59E0B),
-  emerald('Emerald', 'Emerald', 0xFF10B981),
-  violet('Violet', 'Violet', 0xFF8B5CF6),
-  rose('Rose', 'Rose', 0xFFF43F5E),
-  cyan('Cyan', 'Cyan', 0xFF06B6D4);
+  themeDefault('iOS Blue', 'ThemeDefault', null),
+  telegramBlue('Ocean', 'TelegramBlue', 0xFF007AFF),
+  amber('ZapFast Amber', 'Amber', 0xFFF59E0B),
+  emerald('Emerald', 'Emerald', 0xFF34C759),
+  violet('Indigo', 'Violet', 0xFF5856D6),
+  rose('Pink', 'Rose', 0xFFFF2D55),
+  cyan('Teal', 'Cyan', 0xFF32ADE6);
 
   const AccentOverrideChoice(this.label, this.rustValue, this.argb);
   final String label;
@@ -44,12 +44,117 @@ enum AccentOverrideChoice {
   }
 }
 
+/// Classic Nekogram customizable double-tap gesture on any message bubble.
+enum NekoDoubleTapAction {
+  reaction('Quick Reaction'),
+  reply('Reply'),
+  copy('Copy Text'),
+  edit('Edit Message'),
+  forward('Forward'),
+  none('Disabled');
+
+  const NekoDoubleTapAction(this.label);
+  final String label;
+
+  static NekoDoubleTapAction fromName(String? raw) {
+    for (final v in NekoDoubleTapAction.values) {
+      if (v.name == raw) return v;
+    }
+    return NekoDoubleTapAction.reaction;
+  }
+}
+
+/// Nekogram-inspired power-user settings persisted locally alongside SQLite WAL.
+class NekoSettings {
+  const NekoSettings({
+    this.hidePhoneNumber = false,
+    this.showIds = true,
+    this.confirmBeforeSendingSticker = false,
+    this.swipeToReply = true,
+    this.ignoreMutedCount = true,
+    this.doubleTapAction = NekoDoubleTapAction.reaction,
+    this.showFoldersOnTop = true,
+    this.showSecondsInTime = false,
+    this.disableBubbleTails = false,
+    this.transparentBars = true,
+  });
+
+  final bool hidePhoneNumber;
+  final bool showIds;
+  final bool confirmBeforeSendingSticker;
+  final bool swipeToReply;
+  final bool ignoreMutedCount;
+  final NekoDoubleTapAction doubleTapAction;
+  final bool showFoldersOnTop;
+  final bool showSecondsInTime;
+  final bool disableBubbleTails;
+  final bool transparentBars;
+
+  NekoSettings copyWith({
+    bool? hidePhoneNumber,
+    bool? showIds,
+    bool? confirmBeforeSendingSticker,
+    bool? swipeToReply,
+    bool? ignoreMutedCount,
+    NekoDoubleTapAction? doubleTapAction,
+    bool? showFoldersOnTop,
+    bool? showSecondsInTime,
+    bool? disableBubbleTails,
+    bool? transparentBars,
+  }) {
+    return NekoSettings(
+      hidePhoneNumber: hidePhoneNumber ?? this.hidePhoneNumber,
+      showIds: showIds ?? this.showIds,
+      confirmBeforeSendingSticker:
+          confirmBeforeSendingSticker ?? this.confirmBeforeSendingSticker,
+      swipeToReply: swipeToReply ?? this.swipeToReply,
+      ignoreMutedCount: ignoreMutedCount ?? this.ignoreMutedCount,
+      doubleTapAction: doubleTapAction ?? this.doubleTapAction,
+      showFoldersOnTop: showFoldersOnTop ?? this.showFoldersOnTop,
+      showSecondsInTime: showSecondsInTime ?? this.showSecondsInTime,
+      disableBubbleTails: disableBubbleTails ?? this.disableBubbleTails,
+      transparentBars: transparentBars ?? this.transparentBars,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'hide_phone_number': hidePhoneNumber,
+        'show_ids': showIds,
+        'confirm_before_sending_sticker': confirmBeforeSendingSticker,
+        'swipe_to_reply': swipeToReply,
+        'ignore_muted_count': ignoreMutedCount,
+        'double_tap_action': doubleTapAction.name,
+        'show_folders_on_top': showFoldersOnTop,
+        'show_seconds_in_time': showSecondsInTime,
+        'disable_bubble_tails': disableBubbleTails,
+        'transparent_bars': transparentBars,
+      };
+
+  factory NekoSettings.fromJson(Map<String, dynamic> json) {
+    return NekoSettings(
+      hidePhoneNumber: (json['hide_phone_number'] as bool?) ?? false,
+      showIds: (json['show_ids'] as bool?) ?? true,
+      confirmBeforeSendingSticker:
+          (json['confirm_before_sending_sticker'] as bool?) ?? false,
+      swipeToReply: (json['swipe_to_reply'] as bool?) ?? true,
+      ignoreMutedCount: (json['ignore_muted_count'] as bool?) ?? true,
+      doubleTapAction: NekoDoubleTapAction.fromName(
+        json['double_tap_action'] as String?,
+      ),
+      showFoldersOnTop: (json['show_folders_on_top'] as bool?) ?? true,
+      showSecondsInTime: (json['show_seconds_in_time'] as bool?) ?? false,
+      disableBubbleTails: (json['disable_bubble_tails'] as bool?) ?? false,
+      transparentBars: (json['transparent_bars'] as bool?) ?? true,
+    );
+  }
+}
+
 class UserSettings {
   const UserSettings({
-    this.themeMode = TeleFastThemeMode.zapFastDark,
+    this.themeMode = TeleFastThemeMode.iosOled,
     this.accentOverride = AccentOverrideChoice.themeDefault,
-    this.messageFontSize = 14.8,
-    this.bubbleCornerRadius = 15.0,
+    this.messageFontSize = 15.5,
+    this.bubbleCornerRadius = 18.0,
     this.use24hTime = true,
     this.compactChatList = false,
     this.showUnreadBadges = true,
@@ -128,11 +233,11 @@ class UserSettings {
         json['accent_override'] as String?,
       ),
       messageFontSize:
-          ((json['message_font_size'] as num?)?.toDouble() ?? 14.8)
+          ((json['message_font_size'] as num?)?.toDouble() ?? 15.5)
               .clamp(12.0, 20.0),
       bubbleCornerRadius:
-          ((json['bubble_corner_radius'] as num?)?.toDouble() ?? 15.0)
-              .clamp(6.0, 22.0),
+          ((json['bubble_corner_radius'] as num?)?.toDouble() ?? 18.0)
+              .clamp(8.0, 22.0),
       use24hTime: (json['use_24h_time'] as bool?) ?? true,
       compactChatList: (json['compact_chat_list'] as bool?) ?? false,
       showUnreadBadges: (json['show_unread_badges'] as bool?) ?? true,

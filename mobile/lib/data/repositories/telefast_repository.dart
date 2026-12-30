@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,7 @@ class TeleFastRepository extends ChangeNotifier {
 
   final TeleFastFfiService _ffi;
   StreamSubscription<Map<String, dynamic>>? _sub;
+  File? _nekoPrefsFile;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -34,6 +36,9 @@ class TeleFastRepository extends ChangeNotifier {
   UserSettings _settings = const UserSettings();
   UserSettings get settings => _settings;
 
+  NekoSettings _neko = const NekoSettings();
+  NekoSettings get neko => _neko;
+
   TeleFastThemeMode get themeMode => _settings.themeMode;
   AccentOverrideChoice get accentOverride => _settings.accentOverride;
   bool get autoDownloadMedia => _settings.autoDownloadMedia;
@@ -49,6 +54,7 @@ class TeleFastRepository extends ChangeNotifier {
   final Map<String, bool> _hasMoreByThread = {};
   final Map<int, ChatMessage?> _pinnedByChat = {};
   final Map<int, List<SharedLink>> _linksByChat = {};
+  final Map<int, String> _draftsByChat = {};
   final Set<int> _requestedAvatars = {};
 
   final List<StickerItem> _favoriteStickers = [];
@@ -103,6 +109,31 @@ class TeleFastRepository extends ChangeNotifier {
   List<SharedLink> sharedLinksFor(int chatId) =>
       List.unmodifiable(_linksByChat[chatId] ?? const []);
 
+  String draftFor(int chatId) => _draftsByChat[chatId] ?? '';
+
+  void setDraft(int chatId, String text) {
+    final trimmed = text.trim();
+    final prev = _draftsByChat[chatId] ?? '';
+    if (trimmed == prev) return;
+    if (trimmed.isEmpty) {
+      _draftsByChat.remove(chatId);
+    } else {
+      _draftsByChat[chatId] = text;
+    }
+    notifyListeners();
+  }
+
+  /// Total unread chats badge count for the iOS bottom tab bar (respects Nekogram's ignoreMutedCount).
+  int get totalUnreadBadgeCount {
+    var count = 0;
+    for (final d in _dialogs) {
+      if (d.archived || d.unreadCount <= 0) continue;
+      if (_neko.ignoreMutedCount && d.muted) continue;
+      count += 1;
+    }
+    return count;
+  }
+
   DialogSummary? dialogById(int peerId) {
     for (final d in _dialogs) {
       if (d.peerId == peerId) return d;
@@ -123,6 +154,18 @@ class TeleFastRepository extends ChangeNotifier {
 
       for (final p in [configPath, dataPath, cachePath, downloadsPath]) {
         await Directory(p).create(recursive: true);
+      }
+
+      _nekoPrefsFile = File('$configPath/neko_mobile.json');
+      if (await _nekoPrefsFile!.exists()) {
+        try {
+          final decoded = jsonDecode(await _nekoPrefsFile!.readAsString());
+          if (decoded is Map<String, dynamic>) {
+            _neko = NekoSettings.fromJson(decoded);
+          }
+        } catch (_) {
+          // Keep default NekoSettings on corrupt JSON.
+        }
       }
 
       _coreVersion = _ffi.coreVersion();
@@ -147,6 +190,15 @@ class TeleFastRepository extends ChangeNotifier {
   void updateSettings(UserSettings next) {
     _settings = next;
     _safeSend('SaveSettings', next.toRustJson());
+    notifyListeners();
+  }
+
+  void updateNekoSettings(NekoSettings next) {
+    _neko = next;
+    final file = _nekoPrefsFile;
+    if (file != null) {
+      file.writeAsString(jsonEncode(next.toJson())).ignore();
+    }
     notifyListeners();
   }
 
@@ -181,6 +233,7 @@ class TeleFastRepository extends ChangeNotifier {
     _messagesByThread.clear();
     _pinnedByChat.clear();
     _linksByChat.clear();
+    _draftsByChat.clear();
     _contacts.clear();
     _calls.clear();
     _sessions.clear();
@@ -236,12 +289,14 @@ class TeleFastRepository extends ChangeNotifier {
   void sendText(int chatId, String text, {int? replyTo, int? topicId}) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    _draftsByChat.remove(chatId);
     _safeSend('SendText', {
       'chat_id': chatId,
       'topic_id': topicId,
       'text': trimmed,
       'reply_to': replyTo,
     });
+    notifyListeners();
   }
 
   void sendAttachment(
@@ -251,6 +306,7 @@ class TeleFastRepository extends ChangeNotifier {
     int? replyTo,
     int? topicId,
   }) {
+    _draftsByChat.remove(chatId);
     _safeSend('SendAttachment', {
       'chat_id': chatId,
       'topic_id': topicId,
@@ -258,6 +314,7 @@ class TeleFastRepository extends ChangeNotifier {
       'caption': caption.trim(),
       'reply_to': replyTo,
     });
+    notifyListeners();
   }
 
   void sendSticker(
@@ -288,12 +345,28 @@ class TeleFastRepository extends ChangeNotifier {
     _safeSend('DeleteMessage', {'chat_id': chatId, 'msg_id': msgId});
   }
 
+  void deleteMessages(int chatId, Iterable<int> msgIds) {
+    for (final id in msgIds) {
+      _safeSend('DeleteMessage', {'chat_id': chatId, 'msg_id': id});
+    }
+  }
+
   void forwardMessage(int fromChatId, int toChatId, int msgId) {
     _safeSend('ForwardMessage', {
       'from_chat_id': fromChatId,
       'to_chat_id': toChatId,
       'msg_id': msgId,
     });
+  }
+
+  void forwardMessages(int fromChatId, int toChatId, Iterable<int> msgIds) {
+    for (final id in msgIds) {
+      _safeSend('ForwardMessage', {
+        'from_chat_id': fromChatId,
+        'to_chat_id': toChatId,
+        'msg_id': id,
+      });
+    }
   }
 
   void pinMessage(int chatId, int msgId) {
@@ -324,6 +397,11 @@ class TeleFastRepository extends ChangeNotifier {
   }
 
   void markAsRead(int chatId) {
+    final idx = _dialogs.indexWhere((d) => d.peerId == chatId);
+    if (idx >= 0) {
+      _dialogs[idx] = _dialogs[idx].copyWith(unreadCount: 0);
+      notifyListeners();
+    }
     _safeSend('MarkAsRead', {'chat_id': chatId});
   }
 

@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+  cupertino_ui: ^1.1.0
   cupertino_icons: ^1.0.8
   ffi: ^2.1.3
   path_provider: ^2.1.5

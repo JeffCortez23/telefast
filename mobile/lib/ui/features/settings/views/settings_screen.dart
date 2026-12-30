@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
@@ -5,9 +6,311 @@ import '../../../../domain/models/telefast_models.dart';
 import '../../../core/emoji_catalog.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
+import '../../chats/views/drawer_modals.dart';
+import '../../conversation/views/conversation_screen.dart';
 
+/// Authentic Telegram iOS Grouped Settings screen + Nekogram Power Settings.
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.repository});
+  const SettingsScreen({
+    super.key,
+    required this.repository,
+    this.embeddedInTab = false,
+  });
+
+  final TeleFastRepository repository;
+  final bool embeddedInTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final colors = theme.extension<TeleFastColors>()!;
+        final acc = repository.account;
+        final hidePhone = repository.neko.hidePhoneNumber;
+
+        final phoneText = acc?.phone != null && acc!.phone!.isNotEmpty
+            ? (hidePhone ? '+•• ••• ••• •••' : '+${acc.phone}')
+            : null;
+        final subtitleParts = [
+          ?phoneText,
+          if (acc?.username != null && acc!.username!.isNotEmpty)
+            '@${acc.username}',
+        ].join(' · ');
+
+        return Scaffold(
+          backgroundColor: colors.iosGroupedBg,
+          appBar: AppBar(
+            automaticallyImplyLeading: !embeddedInTab,
+            title: const Text(
+              'Settings',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => showMyProfileSheet(context, repository),
+                child: Text(
+                  'Profile',
+                  style: TextStyle(
+                    color: theme.colorScheme.primary,
+                    fontSize: 15.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
+            children: [
+              // Telegram iOS Centered Profile Header
+              if (acc != null)
+                GestureDetector(
+                  onTap: () => showMyProfileSheet(context, repository),
+                  child: Column(
+                    children: [
+                      AvatarView(
+                        peerId: acc.id,
+                        title: acc.displayName,
+                        avatarPath: acc.avatarPath,
+                        radius: 46,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        acc.displayName,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      if (subtitleParts.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitleParts,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                      ],
+                      if (repository.neko.showIds) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'ID: ${acc.id}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 22),
+
+              // Section 1: Core Telegram shortcuts
+              _IosSettingsGroup(
+                children: [
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.bookmark_fill,
+                    iconBg: const Color(0xFF007AFF),
+                    title: 'Saved Messages',
+                    onTap: () {
+                      if (acc != null) {
+                        repository.selectChat(acc.id);
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ConversationScreen(
+                              repository: repository,
+                              chatId: acc.id,
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.phone_fill,
+                    iconBg: const Color(0xFF34C759),
+                    title: 'Recent Calls',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CallsScreen(repository: repository),
+                        ),
+                      );
+                    },
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.device_laptop,
+                    iconBg: const Color(0xFFFF9500),
+                    title: 'Devices',
+                    trailingText: repository.sessions.isNotEmpty
+                        ? '${repository.sessions.length}'
+                        : null,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              ActiveSessionsScreen(repository: repository),
+                        ),
+                      );
+                    },
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.folder_fill,
+                    iconBg: const Color(0xFF32ADE6),
+                    title: 'Chat Folders',
+                    trailingText: '${repository.folders.length}',
+                    showDivider: false,
+                    onTap: () {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '${repository.folders.length} Telegram folders synced live via MTProto',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              // Section 2: Appearance, Chat & Emoji, Neko Settings, Data & Storage
+              _IosSettingsGroup(
+                children: [
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.paintbrush_fill,
+                    iconBg: const Color(0xFF5856D6),
+                    title: 'Appearance',
+                    trailingText: repository.settings.themeMode.label,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              AppearanceSettingsScreen(repository: repository),
+                        ),
+                      );
+                    },
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.smiley_fill,
+                    iconBg: const Color(0xFFFF2D55),
+                    title: 'Chat & Emoji',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              ChatEmojiSettingsScreen(repository: repository),
+                        ),
+                      );
+                    },
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.sparkles,
+                    iconBg: const Color(0xFFAF52DE),
+                    title: 'Neko Settings',
+                    trailingText: 'Tweaks',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              NekoSettingsScreen(repository: repository),
+                        ),
+                      );
+                    },
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.tray_2_fill,
+                    iconBg: const Color(0xFF30B0C7),
+                    title: 'Data and Storage',
+                    showDivider: false,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              DataStorageSettingsScreen(repository: repository),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              // Section 3: Engine & Sign Out
+              _IosSettingsGroup(
+                children: [
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.bolt_fill,
+                    iconBg: const Color(0xFFF59E0B),
+                    title: 'TeleFast Rust Core',
+                    trailingText: 'v${repository.coreVersion}',
+                    showChevron: false,
+                    onTap: () {},
+                  ),
+                  InkWell(
+                    onTap: () async {
+                      final confirm = await showCupertinoDialog<bool>(
+                        context: context,
+                        builder: (ctx) => CupertinoAlertDialog(
+                          title: const Text('Sign Out of TeleFast?'),
+                          content: const Text(
+                            'Your local session will be closed on this device.',
+                          ),
+                          actions: [
+                            CupertinoDialogAction(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            CupertinoDialogAction(
+                              isDestructiveAction: true,
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Sign Out'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm == true) {
+                        repository.signOut();
+                      }
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 13),
+                      child: Center(
+                        child: Text(
+                          'Log Out',
+                          style: TextStyle(
+                            color: Color(0xFFFF3B30),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Center(
+                child: Text(
+                  'TeleFast Mobile · Rust MTProto + SQLite WAL\nTelegram iOS UI · Powered by Nekogram Tweaks',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: colors.secondaryText),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class AppearanceSettingsScreen extends StatelessWidget {
+  const AppearanceSettingsScreen({super.key, required this.repository});
 
   final TeleFastRepository repository;
 
@@ -18,295 +321,201 @@ class SettingsScreen extends StatelessWidget {
       builder: (context, _) {
         final theme = Theme.of(context);
         final colors = theme.extension<TeleFastColors>()!;
-        final acc = repository.account;
         final s = repository.settings;
 
         return Scaffold(
-          appBar: AppBar(title: const Text('Settings')),
+          backgroundColor: colors.iosGroupedBg,
+          appBar: AppBar(title: const Text('Appearance')),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
-              if (acc != null)
-                Card(
-                  margin: const EdgeInsets.only(bottom: 18),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        AvatarView(
-                          peerId: acc.id,
-                          title: acc.displayName,
-                          avatarPath: acc.avatarPath,
-                          radius: 30,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                acc.displayName,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (acc.username != null &&
-                                  acc.username!.isNotEmpty)
-                                Text(
-                                  '@${acc.username}',
-                                  style: TextStyle(color: colors.secondaryText),
-                                ),
-                              if (acc.phone != null && acc.phone!.isNotEmpty)
-                                Text(
-                                  '+${acc.phone}',
-                                  style: TextStyle(
-                                    color: colors.secondaryText,
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                            ],
+              // Live iOS Bubble Preview Card
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  color: colors.chatBackground,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: CustomPaint(
+                          painter: IosBubblePainter(
+                            color: colors.bubbleIncoming,
+                            outgoing: false,
+                            radius: s.bubbleCornerRadius,
+                            showTail: !repository.neko.disableBubbleTails,
                           ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(17, 8, 12, 8),
+                            child: Text(
+                              'TeleFast iOS + Rust looks ultra smooth! ⚡',
+                              style: TextStyle(
+                                fontSize: s.messageFontSize,
+                                color: colors.bubbleTextIncoming,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: CustomPaint(
+                          painter: IosBubblePainter(
+                            color: colors.bubbleOutgoing,
+                            outgoing: true,
+                            radius: s.bubbleCornerRadius,
+                            showTail: !repository.neko.disableBubbleTails,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 17, 8),
+                            child: Text(
+                              '0% idle CPU & native MTProto 🦀',
+                              style: TextStyle(
+                                fontSize: s.messageFontSize,
+                                color: colors.bubbleTextOutgoing,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              _GroupHeader('COLOR THEME'),
+              _IosSettingsGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final mode in TeleFastThemeMode.values)
+                          ChoiceChip(
+                            label: Text(mode.label),
+                            selected: s.themeMode == mode,
+                            onSelected: (_) => repository.setThemeMode(mode),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              _GroupHeader('ACCENT COLOR'),
+              _IosSettingsGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final accent in AccentOverrideChoice.values)
+                          ChoiceChip(
+                            avatar: accent.argb != null
+                                ? CircleAvatar(
+                                    radius: 8,
+                                    backgroundColor: Color(accent.argb!),
+                                  )
+                                : null,
+                            label: Text(accent.label),
+                            selected: s.accentOverride == accent,
+                            onSelected: (_) =>
+                                repository.setAccentOverride(accent),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              _GroupHeader('TEXT & CORNERS'),
+              _IosSettingsGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Text Size'),
+                        Text(
+                          '${s.messageFontSize.toStringAsFixed(1)} pt',
+                          style: TextStyle(color: colors.secondaryText),
                         ),
                       ],
                     ),
                   ),
-                ),
-
-              // --- Appearance ---
-              _SectionTitle(label: 'Appearance'),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final mode in TeleFastThemeMode.values)
-                    ChoiceChip(
-                      label: Text(mode.label),
-                      selected: s.themeMode == mode,
-                      onSelected: (_) => repository.setThemeMode(mode),
+                  Slider(
+                    value: s.messageFontSize,
+                    min: 12.0,
+                    max: 20.0,
+                    divisions: 16,
+                    onChanged: (v) => repository
+                        .updateSettings(s.copyWith(messageFontSize: v)),
+                  ),
+                  Divider(height: 0.5, indent: 16, color: colors.subtleBorder),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Message Corners'),
+                        Text(
+                          '${s.bubbleCornerRadius.round()} px',
+                          style: TextStyle(color: colors.secondaryText),
+                        ),
+                      ],
                     ),
+                  ),
+                  Slider(
+                    value: s.bubbleCornerRadius,
+                    min: 8.0,
+                    max: 22.0,
+                    divisions: 14,
+                    onChanged: (v) => repository
+                        .updateSettings(s.copyWith(bubbleCornerRadius: v)),
+                  ),
                 ],
               ),
-              const SizedBox(height: 14),
-              Text(
-                'Accent Color',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: colors.secondaryText,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              const SizedBox(height: 16),
+
+              _IosSettingsGroup(
                 children: [
-                  for (final accent in AccentOverrideChoice.values)
-                    ChoiceChip(
-                      avatar: accent.argb != null
-                          ? CircleAvatar(
-                              radius: 8,
-                              backgroundColor: Color(accent.argb!),
-                            )
-                          : null,
-                      label: Text(accent.label),
-                      selected: s.accentOverride == accent,
-                      onSelected: (_) => repository.setAccentOverride(accent),
-                    ),
+                  _IosSwitchTile(
+                    title: 'Chat Doodle Wallpaper',
+                    value: s.showWallpaper,
+                    onChanged: (v) =>
+                        repository.updateSettings(s.copyWith(showWallpaper: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: '24-Hour Time',
+                    value: s.use24hTime,
+                    onChanged: (v) =>
+                        repository.updateSettings(s.copyWith(use24hTime: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Compact Chat List',
+                    value: s.compactChatList,
+                    onChanged: (v) => repository
+                        .updateSettings(s.copyWith(compactChatList: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Show Unread Badges',
+                    value: s.showUnreadBadges,
+                    showDivider: false,
+                    onChanged: (v) => repository
+                        .updateSettings(s.copyWith(showUnreadBadges: v)),
+                  ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  'Message font size (${s.messageFontSize.toStringAsFixed(1)} pt)',
-                ),
-                subtitle: Slider(
-                  value: s.messageFontSize,
-                  min: 12.0,
-                  max: 20.0,
-                  divisions: 16,
-                  onChanged: (v) => repository
-                      .updateSettings(s.copyWith(messageFontSize: v)),
-                ),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  'Bubble corner radius (${s.bubbleCornerRadius.round()} px)',
-                ),
-                subtitle: Slider(
-                  value: s.bubbleCornerRadius,
-                  min: 6.0,
-                  max: 22.0,
-                  divisions: 16,
-                  onChanged: (v) => repository
-                      .updateSettings(s.copyWith(bubbleCornerRadius: v)),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Chat doodle wallpaper'),
-                subtitle: const Text('Subtle ZapFast vector doodle background'),
-                value: s.showWallpaper,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(showWallpaper: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('24-hour clock'),
-                value: s.use24hTime,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(use24hTime: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Compact chat list'),
-                value: s.compactChatList,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(compactChatList: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Show unread badges'),
-                value: s.showUnreadBadges,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(showUnreadBadges: v)),
-              ),
-
-              const Divider(height: 28),
-
-              // --- Chat, Emoji & Reactions ---
-              _SectionTitle(label: 'Chat & Emoji'),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Large (jumbo) emojis'),
-                subtitle: const Text('Render 1–3 emojis large without a bubble'),
-                value: s.largeEmoji,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(largeEmoji: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-replace emoticons'),
-                subtitle: const Text('Convert :) , <3 , :D on space'),
-                value: s.replaceEmojiAutomatically,
-                onChanged: (v) => repository.updateSettings(
-                  s.copyWith(replaceEmojiAutomatically: v),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Suggest emoji by :keyword'),
-                subtitle: const Text('Autocomplete :fire, :amor, :risa, etc.'),
-                value: s.suggestEmojiByKeyword,
-                onChanged: (v) => repository
-                    .updateSettings(s.copyWith(suggestEmojiByKeyword: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Send typing status'),
-                value: s.sendTypingStatus,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(sendTypingStatus: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-mark chats as read'),
-                value: s.autoMarkRead,
-                onChanged: (v) =>
-                    repository.updateSettings(s.copyWith(autoMarkRead: v)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Confirm before deleting message'),
-                value: s.confirmDeleteMessage,
-                onChanged: (v) => repository
-                    .updateSettings(s.copyWith(confirmDeleteMessage: v)),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Quick Double-Tap Reaction',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: colors.secondaryText,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final emoji in quickReactions)
-                    ChoiceChip(
-                      label: Text(emoji, style: const TextStyle(fontSize: 18)),
-                      selected: s.quickReaction == emoji,
-                      onSelected: (_) => repository
-                          .updateSettings(s.copyWith(quickReaction: emoji)),
-                    ),
-                ],
-              ),
-
-              const Divider(height: 28),
-
-              // --- Data, Storage & Privacy ---
-              _SectionTitle(label: 'Data, Storage & Devices'),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-download media'),
-                subtitle: const Text(
-                  'Automatically fetch photo & sticker previews when opening chats',
-                ),
-                value: s.autoDownloadMedia,
-                onChanged: repository.setAutoDownloadMedia,
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.devices_rounded),
-                title: const Text('Active Sessions (Devices)'),
-                subtitle: const Text('View and terminate linked Telegram devices'),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => ActiveSessionsScreen(repository: repository),
-                    ),
-                  );
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.cleaning_services_rounded),
-                title: const Text('Clear media cache'),
-                subtitle: const Text(
-                  'Removes cached photos, avatars, and stickers',
-                ),
-                onTap: () {
-                  repository.clearMediaCache();
-                },
-              ),
-
-              const Divider(height: 28),
-
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.memory_rounded),
-                title: const Text('Engine'),
-                subtitle: Text(
-                  'telefast-core v${repository.coreVersion} (Rust MTProto + SQLite WAL)',
-                ),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.colorScheme.error,
-                ),
-                icon: const Icon(Icons.logout_rounded),
-                label: const Text('Sign Out'),
-                onPressed: () {
-                  repository.signOut();
-                  Navigator.of(context).popUntil((r) => r.isFirst);
-                },
               ),
             ],
           ),
@@ -316,18 +525,296 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle({required this.label});
-  final String label;
+class ChatEmojiSettingsScreen extends StatelessWidget {
+  const ChatEmojiSettingsScreen({super.key, required this.repository});
+
+  final TeleFastRepository repository;
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      label,
-      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: Theme.of(context).colorScheme.primary,
-            fontWeight: FontWeight.w700,
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final colors = Theme.of(context).extension<TeleFastColors>()!;
+        final s = repository.settings;
+
+        return Scaffold(
+          backgroundColor: colors.iosGroupedBg,
+          appBar: AppBar(title: const Text('Chat & Emoji')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+            children: [
+              _GroupHeader('EMOJI'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSwitchTile(
+                    title: 'Large (Jumbo) Emojis',
+                    value: s.largeEmoji,
+                    onChanged: (v) =>
+                        repository.updateSettings(s.copyWith(largeEmoji: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Auto-Replace Emoticons (:), <3)',
+                    value: s.replaceEmojiAutomatically,
+                    onChanged: (v) => repository.updateSettings(
+                      s.copyWith(replaceEmojiAutomatically: v),
+                    ),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Suggest Emoji by :keyword',
+                    value: s.suggestEmojiByKeyword,
+                    showDivider: false,
+                    onChanged: (v) => repository
+                        .updateSettings(s.copyWith(suggestEmojiByKeyword: v)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _GroupHeader('QUICK REACTION'),
+              _IosSettingsGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final emoji in quickReactions)
+                          ChoiceChip(
+                            label: Text(
+                              emoji,
+                              style: const TextStyle(fontSize: 18),
+                            ),
+                            selected: s.quickReaction == emoji,
+                            onSelected: (_) => repository.updateSettings(
+                              s.copyWith(quickReaction: emoji),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _GroupHeader('MESSAGING'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSwitchTile(
+                    title: 'Send Typing Status',
+                    value: s.sendTypingStatus,
+                    onChanged: (v) => repository
+                        .updateSettings(s.copyWith(sendTypingStatus: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Auto-Mark Chats as Read',
+                    value: s.autoMarkRead,
+                    onChanged: (v) =>
+                        repository.updateSettings(s.copyWith(autoMarkRead: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Confirm Before Deleting',
+                    value: s.confirmDeleteMessage,
+                    showDivider: false,
+                    onChanged: (v) => repository.updateSettings(
+                      s.copyWith(confirmDeleteMessage: v),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
+        );
+      },
+    );
+  }
+}
+
+/// Signature Nekogram power-user tweaks adapted cleanly to Telegram iOS design!
+class NekoSettingsScreen extends StatelessWidget {
+  const NekoSettingsScreen({super.key, required this.repository});
+
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final colors = Theme.of(context).extension<TeleFastColors>()!;
+        final n = repository.neko;
+
+        return Scaffold(
+          backgroundColor: colors.iosGroupedBg,
+          appBar: AppBar(title: const Text('Neko Settings')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+            children: [
+              _GroupHeader('GENERAL & PRIVACY'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSwitchTile(
+                    title: 'Hide Phone Number',
+                    subtitle: 'Mask your phone number in Settings',
+                    value: n.hidePhoneNumber,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(hidePhoneNumber: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Show Peer & Message IDs',
+                    subtitle: 'Display numeric Telegram IDs in Info & Menus',
+                    value: n.showIds,
+                    onChanged: (v) =>
+                        repository.updateNekoSettings(n.copyWith(showIds: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Ignore Muted Count in Badges',
+                    subtitle: 'Only count unmuted chats on the Chats tab badge',
+                    value: n.ignoreMutedCount,
+                    showDivider: false,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(ignoreMutedCount: v)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              _GroupHeader('CHAT INTERACTIONS'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSwitchTile(
+                    title: 'Swipe Message to Reply',
+                    value: n.swipeToReply,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(swipeToReply: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Confirm Before Sending Sticker',
+                    subtitle: 'Prevent accidental taps in the sticker picker',
+                    value: n.confirmBeforeSendingSticker,
+                    onChanged: (v) => repository.updateNekoSettings(
+                      n.copyWith(confirmBeforeSendingSticker: v),
+                    ),
+                  ),
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.hand_draw_fill,
+                    iconBg: const Color(0xFFAF52DE),
+                    title: 'Double-Tap Action',
+                    trailingText: n.doubleTapAction.label,
+                    showDivider: false,
+                    onTap: () {
+                      showCupertinoModalPopup<void>(
+                        context: context,
+                        builder: (ctx) => CupertinoActionSheet(
+                          title: const Text('Double-Tap on Message'),
+                          actions: [
+                            for (final action in NekoDoubleTapAction.values)
+                              CupertinoActionSheetAction(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  repository.updateNekoSettings(
+                                    n.copyWith(doubleTapAction: action),
+                                  );
+                                },
+                                child: Text(action.label),
+                              ),
+                          ],
+                          cancelButton: CupertinoActionSheetAction(
+                            isDefaultAction: true,
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('Cancel'),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              _GroupHeader('INTERFACE TWEAKS'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSwitchTile(
+                    title: 'Frosted Glass Navigation Bars',
+                    subtitle: 'iOS translucent blur on headers and tab bar',
+                    value: n.transparentBars,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(transparentBars: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Show Folder Tabs on Top',
+                    value: n.showFoldersOnTop,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(showFoldersOnTop: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Show Seconds in Timestamps',
+                    value: n.showSecondsInTime,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(showSecondsInTime: v)),
+                  ),
+                  _IosSwitchTile(
+                    title: 'Disable Bubble Tails',
+                    value: n.disableBubbleTails,
+                    showDivider: false,
+                    onChanged: (v) => repository
+                        .updateNekoSettings(n.copyWith(disableBubbleTails: v)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class DataStorageSettingsScreen extends StatelessWidget {
+  const DataStorageSettingsScreen({super.key, required this.repository});
+
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final colors = Theme.of(context).extension<TeleFastColors>()!;
+        return Scaffold(
+          backgroundColor: colors.iosGroupedBg,
+          appBar: AppBar(title: const Text('Data and Storage')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+            children: [
+              _GroupHeader('AUTOMATIC MEDIA DOWNLOAD'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSwitchTile(
+                    title: 'Auto-Download Photos & Stickers',
+                    value: repository.autoDownloadMedia,
+                    showDivider: false,
+                    onChanged: repository.setAutoDownloadMedia,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _GroupHeader('LOCAL CACHE'),
+              _IosSettingsGroup(
+                children: [
+                  _IosSettingsTile(
+                    icon: CupertinoIcons.trash_fill,
+                    iconBg: const Color(0xFFFF3B30),
+                    title: 'Clear Media Cache',
+                    showDivider: false,
+                    showChevron: false,
+                    onTap: () => repository.clearMediaCache(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -358,17 +845,21 @@ class _ActiveSessionsScreenState extends State<ActiveSessionsScreen> {
         final sessions = widget.repository.sessions;
 
         return Scaffold(
+          backgroundColor: colors.iosGroupedBg,
           appBar: AppBar(
-            title: const Text('Active Sessions'),
+            title: const Text('Devices'),
             actions: [
               IconButton(
-                icon: const Icon(Icons.refresh_rounded),
+                icon: Icon(
+                  CupertinoIcons.refresh,
+                  color: theme.colorScheme.primary,
+                ),
                 onPressed: widget.repository.loadActiveSessions,
               ),
             ],
           ),
           body: widget.repository.loadingSessions && sessions.isEmpty
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: CupertinoActivityIndicator(radius: 14))
               : sessions.isEmpty
                   ? Center(
                       child: Text(
@@ -376,85 +867,273 @@ class _ActiveSessionsScreenState extends State<ActiveSessionsScreen> {
                         style: TextStyle(color: colors.secondaryText),
                       ),
                     )
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(14),
-                      itemCount: sessions.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, i) {
-                        final sess = sessions[i];
-                        return Card(
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: sess.current
-                                  ? theme.colorScheme.primary
-                                      .withValues(alpha: 0.2)
-                                  : colors.subtleBorder,
-                              child: Icon(
-                                sess.platform.toLowerCase().contains('android') ||
-                                        sess.platform.toLowerCase().contains('ios')
-                                    ? Icons.smartphone_rounded
-                                    : Icons.laptop_rounded,
-                                color: sess.current
-                                    ? theme.colorScheme.primary
-                                    : colors.secondaryText,
-                              ),
-                            ),
-                            title: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    sess.deviceModel,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+                      children: [
+                        _GroupHeader('ACTIVE SESSIONS (${sessions.length})'),
+                        _IosSettingsGroup(
+                          children: [
+                            for (var i = 0; i < sessions.length; i++) ...[
+                              ListTile(
+                                leading: Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: sessions[i].current
+                                        ? const Color(0xFF34C759)
+                                        : const Color(0xFF007AFF),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    sessions[i]
+                                                .platform
+                                                .toLowerCase()
+                                                .contains('android') ||
+                                            sessions[i]
+                                                .platform
+                                                .toLowerCase()
+                                                .contains('ios')
+                                        ? CupertinoIcons.device_phone_portrait
+                                        : CupertinoIcons.device_laptop,
+                                    color: Colors.white,
+                                    size: 18,
                                   ),
                                 ),
-                                if (sess.current)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: theme.colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      'This device',
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: theme.colorScheme.onPrimary,
+                                title: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        sessions[i].deviceModel,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 15,
+                                        ),
                                       ),
                                     ),
+                                    if (sessions[i].current)
+                                      Text(
+                                        'This device',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                subtitle: Text(
+                                  '${sessions[i].appName} ${sessions[i].appVersion} · ${sessions[i].platform}\n${sessions[i].country} · ${sessions[i].ip}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: colors.secondaryText,
                                   ),
-                              ],
-                            ),
-                            subtitle: Text(
-                              '${sess.appName} ${sess.appVersion} · ${sess.platform}\n${sess.country} · ${sess.ip}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.secondaryText,
+                                ),
+                                isThreeLine: true,
+                                trailing: sessions[i].current
+                                    ? null
+                                    : IconButton(
+                                        tooltip: 'Terminate session',
+                                        icon: const Icon(
+                                          CupertinoIcons.xmark_circle_fill,
+                                          color: Color(0xFFFF3B30),
+                                        ),
+                                        onPressed: () => widget.repository
+                                            .terminateSession(sessions[i].hash),
+                                      ),
                               ),
-                            ),
-                            isThreeLine: true,
-                            trailing: sess.current
-                                ? null
-                                : IconButton(
-                                    tooltip: 'Terminate session',
-                                    icon: Icon(
-                                      Icons.logout_rounded,
-                                      color: theme.colorScheme.error,
-                                    ),
-                                    onPressed: () => widget.repository
-                                        .terminateSession(sess.hash),
-                                  ),
-                          ),
-                        );
-                      },
+                              if (i + 1 < sessions.length)
+                                Divider(
+                                  height: 0.5,
+                                  indent: 60,
+                                  color: colors.subtleBorder,
+                                ),
+                            ],
+                          ],
+                        ),
+                      ],
                     ),
         );
       },
+    );
+  }
+}
+
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<TeleFastColors>()!;
+    return Padding(
+      padding: const EdgeInsets.only(left: 14, bottom: 6),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
+          color: colors.secondaryText,
+        ),
+      ),
+    );
+  }
+}
+
+class _IosSettingsGroup extends StatelessWidget {
+  const _IosSettingsGroup({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<TeleFastColors>()!;
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.iosCardBg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+}
+
+class _IosSettingsTile extends StatelessWidget {
+  const _IosSettingsTile({
+    required this.icon,
+    required this.iconBg,
+    required this.title,
+    required this.onTap,
+    this.trailingText,
+    this.showDivider = true,
+    this.showChevron = true,
+  });
+
+  final IconData icon;
+  final Color iconBg;
+  final String title;
+  final VoidCallback onTap;
+  final String? trailingText;
+  final bool showDivider;
+  final bool showChevron;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<TeleFastColors>()!;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10.5),
+            child: Row(
+              children: [
+                Container(
+                  width: 29,
+                  height: 29,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 17),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                ),
+                if (trailingText != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(
+                      trailingText!,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: colors.secondaryText,
+                      ),
+                    ),
+                  ),
+                if (showChevron)
+                  Icon(
+                    CupertinoIcons.chevron_forward,
+                    size: 16,
+                    color: colors.secondaryText.withValues(alpha: 0.7),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider)
+          Divider(
+            height: 0.5,
+            indent: 56,
+            color: colors.subtleBorder.withValues(alpha: 0.7),
+          ),
+      ],
+    );
+  }
+}
+
+class _IosSwitchTile extends StatelessWidget {
+  const _IosSwitchTile({
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.subtitle,
+    this.showDivider = true,
+  });
+
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<TeleFastColors>()!;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 15.5)),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.secondaryText,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              CupertinoSwitch(
+                value: value,
+                activeTrackColor: const Color(0xFF34C759),
+                onChanged: onChanged,
+              ),
+            ],
+          ),
+        ),
+        if (showDivider)
+          Divider(
+            height: 0.5,
+            indent: 16,
+            color: colors.subtleBorder.withValues(alpha: 0.7),
+          ),
+      ],
     );
   }
 }

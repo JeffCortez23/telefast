@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,10 +12,12 @@ class ChatInfoScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.chatId,
+    this.onStartSearch,
   });
 
   final TeleFastRepository repository;
   final int chatId;
+  final VoidCallback? onStartSearch;
 
   @override
   State<ChatInfoScreen> createState() => _ChatInfoScreenState();
@@ -46,11 +49,18 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         final colors = theme.extension<TeleFastColors>()!;
         final d = widget.repository.dialogById(widget.chatId);
         final links = widget.repository.sharedLinksFor(widget.chatId);
+        final showIds = widget.repository.neko.showIds;
 
         return Scaffold(
-          appBar: AppBar(title: const Text('Chat Info')),
+          backgroundColor: colors.iosGroupedBg,
+          appBar: AppBar(
+            title: const Text(
+              'Info',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+          ),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
               Center(
                 child: Column(
@@ -59,144 +69,270 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                       peerId: widget.chatId,
                       title: d?.title ?? 'Chat',
                       avatarPath: d?.avatarPath,
-                      radius: 42,
+                      radius: 46,
                       online: d?.online ?? false,
                     ),
                     const SizedBox(height: 12),
                     Text(
                       d?.title ?? 'Chat',
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.titleLarge?.copyWith(
+                      style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    if (d?.username != null && d!.username!.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      GestureDetector(
-                        onTap: () {
-                          Clipboard.setData(
-                            ClipboardData(text: '@${d.username}'),
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Username copied')),
-                          );
-                        },
-                        child: Text(
-                          '@${d.username}',
-                          style: TextStyle(color: theme.colorScheme.primary),
-                        ),
+                    const SizedBox(height: 4),
+                    Text(
+                      d?.online == true
+                          ? 'online'
+                          : d?.membersCount != null
+                              ? '${d!.membersCount} members'
+                              : (d?.username != null && d!.username!.isNotEmpty)
+                                  ? '@${d.username}'
+                                  : 'last seen recently',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: d?.online == true
+                            ? theme.colorScheme.primary
+                            : colors.secondaryText,
                       ),
-                    ],
-                    if (d?.membersCount != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '${d!.membersCount} members',
-                        style: TextStyle(color: colors.secondaryText),
-                      ),
-                    ],
+                    ),
                   ],
                 ),
               ),
-              if (d != null) ...[
-                const SizedBox(height: 20),
+              const SizedBox(height: 18),
+
+              // Telegram iOS 4 Action Pills
+              if (d != null)
                 Row(
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: Icon(
-                          d.muted
-                              ? Icons.notifications_active_rounded
-                              : Icons.notifications_off_rounded,
-                          size: 18,
-                        ),
-                        label: Text(d.muted ? 'Unmute' : 'Mute'),
-                        onPressed: () =>
-                            widget.repository.toggleMuteDialog(d.peerId, !d.muted),
-                      ),
+                    _IosActionPill(
+                      icon: d.muted
+                          ? CupertinoIcons.bell_fill
+                          : CupertinoIcons.bell_slash_fill,
+                      label: d.muted ? 'Unmute' : 'Mute',
+                      onTap: () => widget.repository
+                          .toggleMuteDialog(d.peerId, !d.muted),
                     ),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: Icon(
-                          d.pinned
-                              ? Icons.push_pin_outlined
-                              : Icons.push_pin_rounded,
-                          size: 18,
-                        ),
-                        label: Text(d.pinned ? 'Unpin' : 'Pin'),
-                        onPressed: () =>
-                            widget.repository.togglePinDialog(d.peerId, !d.pinned),
-                      ),
+                    _IosActionPill(
+                      icon: CupertinoIcons.search,
+                      label: 'Search',
+                      onTap: widget.onStartSearch ?? () => Navigator.pop(context),
                     ),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: Icon(
-                          d.archived
-                              ? Icons.unarchive_rounded
-                              : Icons.archive_rounded,
-                          size: 18,
-                        ),
-                        label: Text(d.archived ? 'Unarchive' : 'Archive'),
-                        onPressed: () => widget.repository
-                            .toggleArchiveDialog(d.peerId, !d.archived),
-                      ),
+                    _IosActionPill(
+                      icon: d.pinned
+                          ? CupertinoIcons.pin_slash_fill
+                          : CupertinoIcons.pin_fill,
+                      label: d.pinned ? 'Unpin' : 'Pin',
+                      onTap: () => widget.repository
+                          .togglePinDialog(d.peerId, !d.pinned),
+                    ),
+                    const SizedBox(width: 8),
+                    _IosActionPill(
+                      icon: d.archived
+                          ? CupertinoIcons.tray_arrow_up_fill
+                          : CupertinoIcons.archivebox_fill,
+                      label: d.archived ? 'Unarch' : 'Archive',
+                      onTap: () => widget.repository
+                          .toggleArchiveDialog(d.peerId, !d.archived),
                     ),
                   ],
                 ),
-              ],
+
+              const SizedBox(height: 18),
+
+              // iOS Grouped Metadata Card (Username & Nekogram Peer ID)
+              if ((d?.username != null && d!.username!.isNotEmpty) || showIds)
+                Container(
+                  decoration: BoxDecoration(
+                    color: colors.iosCardBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      if (d?.username != null && d!.username!.isNotEmpty)
+                        ListTile(
+                          title: Text(
+                            '@${d.username}',
+                            style: TextStyle(color: theme.colorScheme.primary),
+                          ),
+                          subtitle: Text(
+                            'username',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.secondaryText,
+                            ),
+                          ),
+                          onTap: () {
+                            Clipboard.setData(
+                              ClipboardData(text: '@${d.username}'),
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Username copied')),
+                            );
+                          },
+                        ),
+                      if (d?.username != null &&
+                          d!.username!.isNotEmpty &&
+                          showIds)
+                        Divider(
+                          height: 0.5,
+                          indent: 16,
+                          color: colors.subtleBorder,
+                        ),
+                      if (showIds)
+                        ListTile(
+                          title: Text('${widget.chatId}'),
+                          subtitle: Text(
+                            'ID (Neko)',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.secondaryText,
+                            ),
+                          ),
+                          trailing: Icon(
+                            CupertinoIcons.doc_on_doc,
+                            size: 17,
+                            color: colors.secondaryText,
+                          ),
+                          onTap: () {
+                            Clipboard.setData(
+                              ClipboardData(text: '${widget.chatId}'),
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Peer ID copied')),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+
               const SizedBox(height: 22),
-              Text(
-                'Shared Links (${links.length})',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.primary,
+              Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 6),
+                child: Text(
+                  'SHARED LINKS (${links.length})',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: colors.secondaryText,
+                  ),
                 ),
               ),
-              const SizedBox(height: 8),
-              if (links.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: Text(
-                    'No shared links found in this chat.',
-                    style: TextStyle(color: colors.secondaryText),
-                  ),
-                )
-              else
-                for (final link in links)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      leading: Icon(
-                        Icons.link_rounded,
-                        color: theme.colorScheme.primary,
-                      ),
-                      title: Text(
-                        link.url,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: theme.colorScheme.primary,
-                          fontSize: 13.5,
+              Container(
+                decoration: BoxDecoration(
+                  color: colors.iosCardBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: links.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Text(
+                          'No shared links in this chat yet.',
+                          style: TextStyle(color: colors.secondaryText),
                         ),
-                      ),
-                      subtitle: link.snippet.isNotEmpty
-                          ? Text(
-                              link.snippet,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: colors.secondaryText,
-                                fontSize: 12,
+                      )
+                    : Column(
+                        children: [
+                          for (var i = 0; i < links.length; i++) ...[
+                            ListTile(
+                              leading: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary
+                                      .withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  CupertinoIcons.link,
+                                  size: 17,
+                                  color: theme.colorScheme.primary,
+                                ),
                               ),
-                            )
-                          : null,
-                      onTap: () => _openUrl(link.url),
-                    ),
-                  ),
+                              title: Text(
+                                links[i].url,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.colorScheme.primary,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              subtitle: links[i].snippet.isNotEmpty
+                                  ? Text(
+                                      links[i].snippet,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: colors.secondaryText,
+                                        fontSize: 12,
+                                      ),
+                                    )
+                                  : null,
+                              onTap: () => _openUrl(links[i].url),
+                            ),
+                            if (i + 1 < links.length)
+                              Divider(
+                                height: 0.5,
+                                indent: 60,
+                                color: colors.subtleBorder,
+                              ),
+                          ],
+                        ],
+                      ),
+              ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+class _IosActionPill extends StatelessWidget {
+  const _IosActionPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.extension<TeleFastColors>()!;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: colors.iosCardBg,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, size: 21, color: theme.colorScheme.primary),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

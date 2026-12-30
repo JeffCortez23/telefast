@@ -47,6 +47,18 @@ void main() {
     expect(settings.accentOverride, AccentOverrideChoice.emerald);
     expect(settings.use24hTime, isFalse);
     expect(settings.toRustJson()['accent_override'], 'Emerald');
+
+    final neko = NekoSettings.fromJson({
+      'hide_phone_number': true,
+      'confirm_before_sending_sticker': true,
+      'double_tap_action': 'reply',
+      'show_seconds_in_time': true,
+    });
+    expect(neko.hidePhoneNumber, isTrue);
+    expect(neko.confirmBeforeSendingSticker, isTrue);
+    expect(neko.doubleTapAction, NekoDoubleTapAction.reply);
+    expect(neko.showSecondsInTime, isTrue);
+    expect(neko.toJson()['double_tap_action'], 'reply');
   });
 
   test('emoji auto-replace, keyword autocomplete, and jumbo emoji detection', () {
