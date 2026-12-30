@@ -61,6 +61,7 @@ class _TeleFastMobileAppState extends State<TeleFastMobileApp> {
 
   @override
   Widget build(BuildContext context) {
+    final platformBrightness = MediaQuery.platformBrightnessOf(context);
     return ListenableBuilder(
       listenable: _repo,
       builder: (context, _) {
@@ -71,7 +72,11 @@ class _TeleFastMobileAppState extends State<TeleFastMobileApp> {
           title: 'TeleFast',
           debugShowCheckedModeBanner: false,
           scaffoldMessengerKey: _messengerKey,
-          theme: buildTeleFastTheme(_repo.themeMode),
+          theme: buildTeleFastTheme(
+            _repo.themeMode,
+            accentOverride: _repo.accentOverride,
+            platformBrightness: platformBrightness,
+          ),
           home: isAuthorized
               ? ChatsScreen(repository: _repo)
               : LoginScreen(repository: _repo),

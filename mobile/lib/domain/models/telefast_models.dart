@@ -3,12 +3,182 @@ import 'dart:io';
 enum PeerKind { user, group, channel }
 
 enum TeleFastThemeMode {
-  zapFastDark('ZapFast Dark'),
-  telegramNight('Telegram Night'),
-  light('Light');
+  followSystem('Follow system', 'FollowSystem'),
+  zapFastDark('ZapFast Dark', 'ZapFastDark'),
+  telegramNight('Telegram Night', 'TelegramNight'),
+  light('Light', 'Light');
 
-  const TeleFastThemeMode(this.label);
+  const TeleFastThemeMode(this.label, this.rustValue);
   final String label;
+  final String rustValue;
+
+  static TeleFastThemeMode fromRust(String? raw) {
+    return switch (raw) {
+      'FollowSystem' => TeleFastThemeMode.followSystem,
+      'TelegramNight' => TeleFastThemeMode.telegramNight,
+      'Light' => TeleFastThemeMode.light,
+      _ => TeleFastThemeMode.zapFastDark,
+    };
+  }
+}
+
+enum AccentOverrideChoice {
+  themeDefault('Default', 'ThemeDefault', null),
+  telegramBlue('Blue', 'TelegramBlue', 0xFF3390EC),
+  amber('Amber', 'Amber', 0xFFF59E0B),
+  emerald('Emerald', 'Emerald', 0xFF10B981),
+  violet('Violet', 'Violet', 0xFF8B5CF6),
+  rose('Rose', 'Rose', 0xFFF43F5E),
+  cyan('Cyan', 'Cyan', 0xFF06B6D4);
+
+  const AccentOverrideChoice(this.label, this.rustValue, this.argb);
+  final String label;
+  final String rustValue;
+  final int? argb;
+
+  static AccentOverrideChoice fromRust(String? raw) {
+    for (final v in AccentOverrideChoice.values) {
+      if (v.rustValue == raw) return v;
+    }
+    return AccentOverrideChoice.themeDefault;
+  }
+}
+
+class UserSettings {
+  const UserSettings({
+    this.themeMode = TeleFastThemeMode.zapFastDark,
+    this.accentOverride = AccentOverrideChoice.themeDefault,
+    this.messageFontSize = 14.8,
+    this.bubbleCornerRadius = 15.0,
+    this.use24hTime = true,
+    this.compactChatList = false,
+    this.showUnreadBadges = true,
+    this.confirmDeleteMessage = true,
+    this.sendTypingStatus = true,
+    this.autoDownloadMedia = true,
+    this.autoMarkRead = true,
+    this.showWallpaper = true,
+    this.largeEmoji = true,
+    this.replaceEmojiAutomatically = true,
+    this.suggestEmojiByKeyword = true,
+    this.quickReaction = '❤️',
+  });
+
+  final TeleFastThemeMode themeMode;
+  final AccentOverrideChoice accentOverride;
+  final double messageFontSize;
+  final double bubbleCornerRadius;
+  final bool use24hTime;
+  final bool compactChatList;
+  final bool showUnreadBadges;
+  final bool confirmDeleteMessage;
+  final bool sendTypingStatus;
+  final bool autoDownloadMedia;
+  final bool autoMarkRead;
+  final bool showWallpaper;
+  final bool largeEmoji;
+  final bool replaceEmojiAutomatically;
+  final bool suggestEmojiByKeyword;
+  final String quickReaction;
+
+  UserSettings copyWith({
+    TeleFastThemeMode? themeMode,
+    AccentOverrideChoice? accentOverride,
+    double? messageFontSize,
+    double? bubbleCornerRadius,
+    bool? use24hTime,
+    bool? compactChatList,
+    bool? showUnreadBadges,
+    bool? confirmDeleteMessage,
+    bool? sendTypingStatus,
+    bool? autoDownloadMedia,
+    bool? autoMarkRead,
+    bool? showWallpaper,
+    bool? largeEmoji,
+    bool? replaceEmojiAutomatically,
+    bool? suggestEmojiByKeyword,
+    String? quickReaction,
+  }) {
+    return UserSettings(
+      themeMode: themeMode ?? this.themeMode,
+      accentOverride: accentOverride ?? this.accentOverride,
+      messageFontSize: messageFontSize ?? this.messageFontSize,
+      bubbleCornerRadius: bubbleCornerRadius ?? this.bubbleCornerRadius,
+      use24hTime: use24hTime ?? this.use24hTime,
+      compactChatList: compactChatList ?? this.compactChatList,
+      showUnreadBadges: showUnreadBadges ?? this.showUnreadBadges,
+      confirmDeleteMessage: confirmDeleteMessage ?? this.confirmDeleteMessage,
+      sendTypingStatus: sendTypingStatus ?? this.sendTypingStatus,
+      autoDownloadMedia: autoDownloadMedia ?? this.autoDownloadMedia,
+      autoMarkRead: autoMarkRead ?? this.autoMarkRead,
+      showWallpaper: showWallpaper ?? this.showWallpaper,
+      largeEmoji: largeEmoji ?? this.largeEmoji,
+      replaceEmojiAutomatically:
+          replaceEmojiAutomatically ?? this.replaceEmojiAutomatically,
+      suggestEmojiByKeyword:
+          suggestEmojiByKeyword ?? this.suggestEmojiByKeyword,
+      quickReaction: quickReaction ?? this.quickReaction,
+    );
+  }
+
+  factory UserSettings.fromJson(Map<String, dynamic> json) {
+    return UserSettings(
+      themeMode: TeleFastThemeMode.fromRust(json['theme_mode'] as String?),
+      accentOverride: AccentOverrideChoice.fromRust(
+        json['accent_override'] as String?,
+      ),
+      messageFontSize:
+          ((json['message_font_size'] as num?)?.toDouble() ?? 14.8)
+              .clamp(12.0, 20.0),
+      bubbleCornerRadius:
+          ((json['bubble_corner_radius'] as num?)?.toDouble() ?? 15.0)
+              .clamp(6.0, 22.0),
+      use24hTime: (json['use_24h_time'] as bool?) ?? true,
+      compactChatList: (json['compact_chat_list'] as bool?) ?? false,
+      showUnreadBadges: (json['show_unread_badges'] as bool?) ?? true,
+      confirmDeleteMessage: (json['confirm_delete_message'] as bool?) ?? false,
+      sendTypingStatus: (json['send_typing_status'] as bool?) ?? true,
+      autoDownloadMedia: (json['auto_download_media'] as bool?) ?? true,
+      autoMarkRead: (json['auto_mark_read'] as bool?) ?? true,
+      showWallpaper: (json['show_wallpaper'] as bool?) ?? true,
+      largeEmoji: (json['large_emoji'] as bool?) ?? true,
+      replaceEmojiAutomatically:
+          (json['replace_emoji_automatically'] as bool?) ?? true,
+      suggestEmojiByKeyword:
+          (json['suggest_emoji_by_keyword'] as bool?) ?? true,
+      quickReaction: (json['quick_reaction'] as String?) ?? '❤️',
+    );
+  }
+
+  Map<String, dynamic> toRustJson() {
+    return {
+      'theme_mode': themeMode.rustValue,
+      'custom_theme': null,
+      'accent_override': accentOverride.rustValue,
+      'font_choice': 'Inter',
+      'message_font_size': messageFontSize,
+      'bubble_corner_radius': bubbleCornerRadius,
+      'use_24h_time': use24hTime,
+      'zoom': 1.0,
+      'compact_chat_list': compactChatList,
+      'show_unread_badges': showUnreadBadges,
+      'show_archived_in_rail': true,
+      'enter_sends': true,
+      'double_click_to_reply': true,
+      'confirm_delete_message': confirmDeleteMessage,
+      'show_link_previews': true,
+      'send_typing_status': sendTypingStatus,
+      'auto_download_media': autoDownloadMedia,
+      'auto_download_limit': 28,
+      'auto_mark_read': autoMarkRead,
+      'show_wallpaper': showWallpaper,
+      'emoji_set': 'System',
+      'large_emoji': largeEmoji,
+      'replace_emoji_automatically': replaceEmojiAutomatically,
+      'suggest_emoji_by_keyword': suggestEmojiByKeyword,
+      'quick_reaction': quickReaction,
+    };
+  }
 }
 
 class AccountInfo {
@@ -155,7 +325,9 @@ class DialogSummary {
   final String? avatarPath;
 
   bool get hasExistingAvatar =>
-      avatarPath != null && avatarPath!.isNotEmpty && File(avatarPath!).existsSync();
+      avatarPath != null &&
+      avatarPath!.isNotEmpty &&
+      File(avatarPath!).existsSync();
 
   DialogSummary copyWith({
     String? lastMessageText,
@@ -289,6 +461,44 @@ class ChatFolder {
   }
 }
 
+class ForumTopic {
+  const ForumTopic({
+    required this.id,
+    required this.title,
+    required this.iconColor,
+    required this.topMessage,
+    required this.unreadCount,
+    required this.pinned,
+    required this.closed,
+    required this.lastMessageText,
+    required this.lastMessageDate,
+  });
+
+  final int id;
+  final String title;
+  final int iconColor;
+  final int topMessage;
+  final int unreadCount;
+  final bool pinned;
+  final bool closed;
+  final String lastMessageText;
+  final int lastMessageDate;
+
+  factory ForumTopic.fromJson(Map<String, dynamic> json) {
+    return ForumTopic(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      title: (json['title'] as String?) ?? 'Topic',
+      iconColor: (json['icon_color'] as num?)?.toInt() ?? 0x6FB9F0,
+      topMessage: (json['top_message'] as num?)?.toInt() ?? 0,
+      unreadCount: (json['unread_count'] as num?)?.toInt() ?? 0,
+      pinned: (json['pinned'] as bool?) ?? false,
+      closed: (json['closed'] as bool?) ?? false,
+      lastMessageText: (json['last_message_text'] as String?) ?? '',
+      lastMessageDate: (json['last_message_date'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class ReactionItem {
   const ReactionItem({
     required this.emoji,
@@ -318,23 +528,26 @@ class MessageMedia {
     this.width,
     this.height,
     this.sizeBytes,
+    this.durationSecs,
     this.url,
     this.title,
   });
 
-  final String kind; // None, Photo, Sticker, Video, Audio, Document, WebPage
+  final String kind;
   final String? localPath;
   final String? fileName;
   final String? emoji;
   final int? width;
   final int? height;
   final int? sizeBytes;
+  final int? durationSecs;
   final String? url;
   final String? title;
 
   bool get isNone => kind == 'None';
   bool get isPhoto => kind == 'Photo';
   bool get isSticker => kind == 'Sticker';
+  bool get isWebPage => kind == 'WebPage';
 
   MessageMedia copyWith({String? localPath, int? width, int? height}) {
     return MessageMedia(
@@ -345,6 +558,7 @@ class MessageMedia {
       width: width ?? this.width,
       height: height ?? this.height,
       sizeBytes: sizeBytes,
+      durationSecs: durationSecs,
       url: url,
       title: title,
     );
@@ -368,6 +582,7 @@ class MessageMedia {
         width: (data['width'] as num?)?.toInt(),
         height: (data['height'] as num?)?.toInt(),
         sizeBytes: (data['size_bytes'] as num?)?.toInt(),
+        durationSecs: (data['duration_secs'] as num?)?.toInt(),
         url: data['url'] as String?,
         title: data['title'] as String?,
       );
@@ -461,6 +676,241 @@ class ChatMessage {
       views: (json['views'] as num?)?.toInt(),
     );
   }
+}
+
+class StickerItem {
+  const StickerItem({
+    required this.docId,
+    required this.accessHash,
+    required this.fileReference,
+    required this.emoji,
+    required this.isAnimated,
+    required this.isVideo,
+    this.localPath,
+  });
+
+  final int docId;
+  final int accessHash;
+  final List<int> fileReference;
+  final String emoji;
+  final bool isAnimated;
+  final bool isVideo;
+  final String? localPath;
+
+  StickerItem copyWith({String? localPath}) {
+    return StickerItem(
+      docId: docId,
+      accessHash: accessHash,
+      fileReference: fileReference,
+      emoji: emoji,
+      isAnimated: isAnimated,
+      isVideo: isVideo,
+      localPath: localPath ?? this.localPath,
+    );
+  }
+
+  Map<String, dynamic> toRustJson() => {
+        'doc_id': docId,
+        'access_hash': accessHash,
+        'file_reference': fileReference,
+        'emoji': emoji,
+        'is_animated': isAnimated,
+        'is_video': isVideo,
+        'local_path': localPath,
+      };
+
+  factory StickerItem.fromJson(Map<String, dynamic> json) {
+    final refRaw = json['file_reference'] as List<dynamic>? ?? const [];
+    return StickerItem(
+      docId: (json['doc_id'] as num?)?.toInt() ?? 0,
+      accessHash: (json['access_hash'] as num?)?.toInt() ?? 0,
+      fileReference: refRaw.map((e) => (e as num).toInt()).toList(),
+      emoji: (json['emoji'] as String?) ?? '😊',
+      isAnimated: (json['is_animated'] as bool?) ?? false,
+      isVideo: (json['is_video'] as bool?) ?? false,
+      localPath: json['local_path'] as String?,
+    );
+  }
+}
+
+class StickerPack {
+  const StickerPack({
+    required this.id,
+    required this.title,
+    required this.shortName,
+    required this.stickers,
+  });
+
+  final int id;
+  final String title;
+  final String shortName;
+  final List<StickerItem> stickers;
+
+  StickerPack copyWith({List<StickerItem>? stickers}) {
+    return StickerPack(
+      id: id,
+      title: title,
+      shortName: shortName,
+      stickers: stickers ?? this.stickers,
+    );
+  }
+
+  factory StickerPack.fromJson(Map<String, dynamic> json) {
+    final raw = json['stickers'] as List<dynamic>? ?? const [];
+    return StickerPack(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      title: (json['title'] as String?) ?? 'Stickers',
+      shortName: (json['short_name'] as String?) ?? '',
+      stickers: raw
+          .map((e) => StickerItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class ContactItem {
+  const ContactItem({
+    required this.peerId,
+    required this.title,
+    this.username,
+    this.phone,
+    required this.online,
+    this.avatarPath,
+  });
+
+  final int peerId;
+  final String title;
+  final String? username;
+  final String? phone;
+  final bool online;
+  final String? avatarPath;
+
+  ContactItem copyWith({String? avatarPath}) {
+    return ContactItem(
+      peerId: peerId,
+      title: title,
+      username: username,
+      phone: phone,
+      online: online,
+      avatarPath: avatarPath ?? this.avatarPath,
+    );
+  }
+
+  factory ContactItem.fromJson(Map<String, dynamic> json) {
+    return ContactItem(
+      peerId: (json['peer_id'] as num?)?.toInt() ?? 0,
+      title: (json['title'] as String?) ?? 'Contact',
+      username: json['username'] as String?,
+      phone: json['phone'] as String?,
+      online: (json['online'] as bool?) ?? false,
+      avatarPath: json['avatar_path'] as String?,
+    );
+  }
+}
+
+class CallRecord {
+  const CallRecord({
+    required this.msgId,
+    required this.peerId,
+    required this.peerTitle,
+    required this.outgoing,
+    required this.video,
+    required this.missed,
+    this.durationSecs,
+    required this.date,
+  });
+
+  final int msgId;
+  final int peerId;
+  final String peerTitle;
+  final bool outgoing;
+  final bool video;
+  final bool missed;
+  final int? durationSecs;
+  final int date;
+
+  factory CallRecord.fromJson(Map<String, dynamic> json) {
+    return CallRecord(
+      msgId: (json['msg_id'] as num?)?.toInt() ?? 0,
+      peerId: (json['peer_id'] as num?)?.toInt() ?? 0,
+      peerTitle: (json['peer_title'] as String?) ?? 'Call',
+      outgoing: (json['outgoing'] as bool?) ?? false,
+      video: (json['video'] as bool?) ?? false,
+      missed: (json['missed'] as bool?) ?? false,
+      durationSecs: (json['duration_secs'] as num?)?.toInt(),
+      date: (json['date'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ActiveSessionInfo {
+  const ActiveSessionInfo({
+    required this.hash,
+    required this.deviceModel,
+    required this.platform,
+    required this.systemVersion,
+    required this.appName,
+    required this.appVersion,
+    required this.country,
+    required this.ip,
+    required this.dateActive,
+    required this.current,
+  });
+
+  final int hash;
+  final String deviceModel;
+  final String platform;
+  final String systemVersion;
+  final String appName;
+  final String appVersion;
+  final String country;
+  final String ip;
+  final int dateActive;
+  final bool current;
+
+  factory ActiveSessionInfo.fromJson(Map<String, dynamic> json) {
+    return ActiveSessionInfo(
+      hash: (json['hash'] as num?)?.toInt() ?? 0,
+      deviceModel: (json['device_model'] as String?) ?? 'Unknown device',
+      platform: (json['platform'] as String?) ?? '',
+      systemVersion: (json['system_version'] as String?) ?? '',
+      appName: (json['app_name'] as String?) ?? 'Telegram',
+      appVersion: (json['app_version'] as String?) ?? '',
+      country: (json['country'] as String?) ?? '',
+      ip: (json['ip'] as String?) ?? '',
+      dateActive: (json['date_active'] as num?)?.toInt() ?? 0,
+      current: (json['current'] as bool?) ?? false,
+    );
+  }
+}
+
+class SharedLink {
+  const SharedLink({
+    required this.msgId,
+    required this.url,
+    required this.snippet,
+    required this.date,
+  });
+
+  final int msgId;
+  final String url;
+  final String snippet;
+  final int date;
+
+  factory SharedLink.fromJson(Map<String, dynamic> json) {
+    return SharedLink(
+      msgId: (json['msg_id'] as num?)?.toInt() ?? 0,
+      url: (json['url'] as String?) ?? '',
+      snippet: (json['snippet'] as String?) ?? '',
+      date: (json['date'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class CreatedChatNotice {
+  const CreatedChatNotice({required this.chatId, required this.title});
+  final int chatId;
+  final String title;
 }
 
 class ToastNotice {

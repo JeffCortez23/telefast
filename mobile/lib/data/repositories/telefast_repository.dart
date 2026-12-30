@@ -31,11 +31,12 @@ class TeleFastRepository extends ChangeNotifier {
   AccountInfo? _account;
   AccountInfo? get account => _account;
 
-  TeleFastThemeMode _themeMode = TeleFastThemeMode.zapFastDark;
-  TeleFastThemeMode get themeMode => _themeMode;
+  UserSettings _settings = const UserSettings();
+  UserSettings get settings => _settings;
 
-  bool _autoDownloadMedia = true;
-  bool get autoDownloadMedia => _autoDownloadMedia;
+  TeleFastThemeMode get themeMode => _settings.themeMode;
+  AccentOverrideChoice get accentOverride => _settings.accentOverride;
+  bool get autoDownloadMedia => _settings.autoDownloadMedia;
 
   final List<DialogSummary> _dialogs = [];
   List<DialogSummary> get dialogs => List.unmodifiable(_dialogs);
@@ -43,24 +44,64 @@ class TeleFastRepository extends ChangeNotifier {
   final List<ChatFolder> _folders = [];
   List<ChatFolder> get folders => List.unmodifiable(_folders);
 
-  final Map<int, List<ChatMessage>> _messagesByChat = {};
-  final Map<int, bool> _hasMoreByChat = {};
+  final Map<int, List<ForumTopic>> _topicsByChat = {};
+  final Map<String, List<ChatMessage>> _messagesByThread = {};
+  final Map<String, bool> _hasMoreByThread = {};
   final Map<int, ChatMessage?> _pinnedByChat = {};
+  final Map<int, List<SharedLink>> _linksByChat = {};
   final Set<int> _requestedAvatars = {};
+
+  final List<StickerItem> _favoriteStickers = [];
+  final List<StickerItem> _recentStickers = [];
+  final List<StickerPack> _stickerPacks = [];
+
+  List<StickerItem> get favoriteStickers => List.unmodifiable(_favoriteStickers);
+  List<StickerItem> get recentStickers => List.unmodifiable(_recentStickers);
+  List<StickerPack> get stickerPacks => List.unmodifiable(_stickerPacks);
+
+  final List<ContactItem> _contacts = [];
+  List<ContactItem> get contacts => List.unmodifiable(_contacts);
+  bool _loadingContacts = false;
+  bool get loadingContacts => _loadingContacts;
+
+  final List<CallRecord> _calls = [];
+  List<CallRecord> get calls => List.unmodifiable(_calls);
+  bool _loadingCalls = false;
+  bool get loadingCalls => _loadingCalls;
+
+  final List<ActiveSessionInfo> _sessions = [];
+  List<ActiveSessionInfo> get sessions => List.unmodifiable(_sessions);
+  bool _loadingSessions = false;
+  bool get loadingSessions => _loadingSessions;
 
   int? _activeChatId;
   int? get activeChatId => _activeChatId;
+
+  DateTime? _lastTypingSent;
 
   final StreamController<ToastNotice> _toastController =
       StreamController<ToastNotice>.broadcast();
   Stream<ToastNotice> get toasts => _toastController.stream;
 
-  List<ChatMessage> messagesFor(int chatId) =>
-      List.unmodifiable(_messagesByChat[chatId] ?? const []);
+  final StreamController<CreatedChatNotice> _chatCreatedController =
+      StreamController<CreatedChatNotice>.broadcast();
+  Stream<CreatedChatNotice> get chatCreated => _chatCreatedController.stream;
 
-  bool hasMoreMessages(int chatId) => _hasMoreByChat[chatId] ?? true;
+  String _threadKey(int chatId, int? topicId) => '${chatId}_${topicId ?? 0}';
+
+  List<ChatMessage> messagesFor(int chatId, {int? topicId}) =>
+      List.unmodifiable(_messagesByThread[_threadKey(chatId, topicId)] ?? const []);
+
+  bool hasMoreMessages(int chatId, {int? topicId}) =>
+      _hasMoreByThread[_threadKey(chatId, topicId)] ?? true;
+
+  List<ForumTopic> topicsFor(int chatId) =>
+      List.unmodifiable(_topicsByChat[chatId] ?? const []);
 
   ChatMessage? pinnedMessageFor(int chatId) => _pinnedByChat[chatId];
+
+  List<SharedLink> sharedLinksFor(int chatId) =>
+      List.unmodifiable(_linksByChat[chatId] ?? const []);
 
   DialogSummary? dialogById(int peerId) {
     for (final d in _dialogs) {
@@ -103,17 +144,20 @@ class TeleFastRepository extends ChangeNotifier {
     }
   }
 
-  void setThemeMode(TeleFastThemeMode mode) {
-    if (_themeMode == mode) return;
-    _themeMode = mode;
+  void updateSettings(UserSettings next) {
+    _settings = next;
+    _safeSend('SaveSettings', next.toRustJson());
     notifyListeners();
   }
 
-  void setAutoDownloadMedia(bool value) {
-    if (_autoDownloadMedia == value) return;
-    _autoDownloadMedia = value;
-    notifyListeners();
-  }
+  void setThemeMode(TeleFastThemeMode mode) =>
+      updateSettings(_settings.copyWith(themeMode: mode));
+
+  void setAccentOverride(AccentOverrideChoice accent) =>
+      updateSettings(_settings.copyWith(accentOverride: accent));
+
+  void setAutoDownloadMedia(bool value) =>
+      updateSettings(_settings.copyWith(autoDownloadMedia: value));
 
   // --- Auth Commands ---
 
@@ -133,8 +177,16 @@ class TeleFastRepository extends ChangeNotifier {
   void signOut() {
     _dialogs.clear();
     _folders.clear();
-    _messagesByChat.clear();
+    _topicsByChat.clear();
+    _messagesByThread.clear();
     _pinnedByChat.clear();
+    _linksByChat.clear();
+    _contacts.clear();
+    _calls.clear();
+    _sessions.clear();
+    _favoriteStickers.clear();
+    _recentStickers.clear();
+    _stickerPacks.clear();
     _account = null;
     _activeChatId = null;
     _authState = const AuthConnecting();
@@ -149,10 +201,16 @@ class TeleFastRepository extends ChangeNotifier {
     _safeSend('SelectChat', {
       'chat_id': chatId,
       'topic_id': topicId,
-      'auto_download': _autoDownloadMedia,
+      'auto_download': _settings.autoDownloadMedia,
     });
-    _safeSend('MarkAsRead', {'chat_id': chatId});
+    if (_settings.autoMarkRead) {
+      _safeSend('MarkAsRead', {'chat_id': chatId});
+    }
     notifyListeners();
+  }
+
+  void loadForumTopics(int chatId) {
+    _safeSend('LoadForumTopics', {'chat_id': chatId});
   }
 
   void clearActiveChat() {
@@ -162,15 +220,16 @@ class TeleFastRepository extends ChangeNotifier {
   }
 
   void loadMoreMessages(int chatId, {int? topicId}) {
-    final list = _messagesByChat[chatId];
+    final key = _threadKey(chatId, topicId);
+    final list = _messagesByThread[key];
     if (list == null || list.isEmpty) return;
-    if (!hasMoreMessages(chatId)) return;
+    if (!hasMoreMessages(chatId, topicId: topicId)) return;
     final oldestId = list.first.id;
     _safeSend('LoadMoreMessages', {
       'chat_id': chatId,
       'topic_id': topicId,
       'offset_id': oldestId,
-      'auto_download': _autoDownloadMedia,
+      'auto_download': _settings.autoDownloadMedia,
     });
   }
 
@@ -185,8 +244,56 @@ class TeleFastRepository extends ChangeNotifier {
     });
   }
 
+  void sendAttachment(
+    int chatId,
+    String filePath, {
+    String caption = '',
+    int? replyTo,
+    int? topicId,
+  }) {
+    _safeSend('SendAttachment', {
+      'chat_id': chatId,
+      'topic_id': topicId,
+      'path': filePath,
+      'caption': caption.trim(),
+      'reply_to': replyTo,
+    });
+  }
+
+  void sendSticker(
+    int chatId,
+    StickerItem sticker, {
+    int? replyTo,
+    int? topicId,
+  }) {
+    _safeSend('SendSticker', {
+      'chat_id': chatId,
+      'topic_id': topicId,
+      'sticker': sticker.toRustJson(),
+      'reply_to': replyTo,
+    });
+  }
+
+  void editMessage(int chatId, int msgId, String newText) {
+    final trimmed = newText.trim();
+    if (trimmed.isEmpty) return;
+    _safeSend('EditMessage', {
+      'chat_id': chatId,
+      'msg_id': msgId,
+      'new_text': trimmed,
+    });
+  }
+
   void deleteMessage(int chatId, int msgId) {
     _safeSend('DeleteMessage', {'chat_id': chatId, 'msg_id': msgId});
+  }
+
+  void forwardMessage(int fromChatId, int toChatId, int msgId) {
+    _safeSend('ForwardMessage', {
+      'from_chat_id': fromChatId,
+      'to_chat_id': toChatId,
+      'msg_id': msgId,
+    });
   }
 
   void pinMessage(int chatId, int msgId) {
@@ -205,12 +312,88 @@ class TeleFastRepository extends ChangeNotifier {
     });
   }
 
+  void sendTypingThrottled(int chatId) {
+    if (!_settings.sendTypingStatus) return;
+    final now = DateTime.now();
+    if (_lastTypingSent != null &&
+        now.difference(_lastTypingSent!) < const Duration(seconds: 4)) {
+      return;
+    }
+    _lastTypingSent = now;
+    _safeSend('SendTyping', {'chat_id': chatId});
+  }
+
+  void markAsRead(int chatId) {
+    _safeSend('MarkAsRead', {'chat_id': chatId});
+  }
+
+  void togglePinDialog(int chatId, bool pinned) {
+    final idx = _dialogs.indexWhere((d) => d.peerId == chatId);
+    if (idx >= 0) {
+      _dialogs[idx] = _dialogs[idx].copyWith(pinned: pinned);
+      notifyListeners();
+    }
+    _safeSend('TogglePinDialog', {'chat_id': chatId, 'pinned': pinned});
+  }
+
+  void toggleArchiveDialog(int chatId, bool archived) {
+    final idx = _dialogs.indexWhere((d) => d.peerId == chatId);
+    if (idx >= 0) {
+      _dialogs[idx] = _dialogs[idx].copyWith(archived: archived);
+      notifyListeners();
+    }
+    _safeSend('ToggleArchiveDialog', {'chat_id': chatId, 'archived': archived});
+  }
+
+  void toggleMuteDialog(int chatId, bool muted) {
+    final idx = _dialogs.indexWhere((d) => d.peerId == chatId);
+    if (idx >= 0) {
+      _dialogs[idx] = _dialogs[idx].copyWith(muted: muted);
+      notifyListeners();
+    }
+    _safeSend('ToggleMuteDialog', {'chat_id': chatId, 'muted': muted});
+  }
+
   void downloadMedia(int chatId, int msgId) {
     _safeSend('DownloadMedia', {
       'chat_id': chatId,
       'msg_id': msgId,
       'save_to': null,
     });
+  }
+
+  void loadPeerLinks(int chatId) {
+    _safeSend('LoadPeerLinks', {'chat_id': chatId});
+  }
+
+  void loadContacts() {
+    _loadingContacts = true;
+    notifyListeners();
+    _safeSend('LoadContacts');
+  }
+
+  void loadCallHistory() {
+    _loadingCalls = true;
+    notifyListeners();
+    _safeSend('LoadCallHistory');
+  }
+
+  void createGroup(String title, List<int> userIds) {
+    _safeSend('CreateGroup', {'title': title.trim(), 'user_ids': userIds});
+  }
+
+  void createChannel(String title, String about) {
+    _safeSend('CreateChannel', {'title': title.trim(), 'about': about.trim()});
+  }
+
+  void loadActiveSessions() {
+    _loadingSessions = true;
+    notifyListeners();
+    _safeSend('LoadActiveSessions');
+  }
+
+  void terminateSession(int hash) {
+    _safeSend('TerminateSession', {'hash': hash});
   }
 
   void requestAvatarIfNeeded(int peerId, String? existingPath) {
@@ -244,6 +427,11 @@ class TeleFastRepository extends ChangeNotifier {
     switch (type) {
       case 'WarmBoot':
         final map = data as Map<String, dynamic>;
+        if (map['settings'] is Map<String, dynamic>) {
+          _settings = UserSettings.fromJson(
+            map['settings'] as Map<String, dynamic>,
+          );
+        }
         if (map['account'] != null) {
           _account = AccountInfo.fromJson(map['account'] as Map<String, dynamic>);
           if (_authState is AuthConnecting) {
@@ -302,17 +490,28 @@ class TeleFastRepository extends ChangeNotifier {
           ..addAll(list);
         notifyListeners();
 
+      case 'ForumTopicsLoaded':
+        final map = data as Map<String, dynamic>;
+        final chatId = (map['chat_id'] as num).toInt();
+        final topics = (map['topics'] as List<dynamic>? ?? const [])
+            .map((e) => ForumTopic.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _topicsByChat[chatId] = topics;
+        notifyListeners();
+
       case 'MessagesLoaded':
         final map = data as Map<String, dynamic>;
         final chatId = (map['chat_id'] as num).toInt();
+        final topicId = (map['topic_id'] as num?)?.toInt();
+        final key = _threadKey(chatId, topicId);
         final prepend = (map['prepend'] as bool?) ?? false;
         final hasMore = (map['has_more'] as bool?) ?? false;
         final incoming = (map['messages'] as List<dynamic>? ?? const [])
             .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
             .toList();
-        _hasMoreByChat[chatId] = hasMore;
+        _hasMoreByThread[key] = hasMore;
 
-        final existing = List<ChatMessage>.from(_messagesByChat[chatId] ?? const []);
+        final existing = List<ChatMessage>.from(_messagesByThread[key] ?? const []);
         final byId = <int, ChatMessage>{};
         if (prepend) {
           for (final m in incoming) {
@@ -322,7 +521,6 @@ class TeleFastRepository extends ChangeNotifier {
             byId[m.id] = m;
           }
         } else {
-          // Preserve locally downloaded media paths when refreshing from server.
           final mediaById = {
             for (final m in existing)
               if (m.media.localPath != null) m.id: m.media,
@@ -335,22 +533,17 @@ class TeleFastRepository extends ChangeNotifier {
           }
         }
         final merged = byId.values.toList()..sort((a, b) => a.id.compareTo(b.id));
-        _messagesByChat[chatId] = merged;
+        _messagesByThread[key] = merged;
         notifyListeners();
 
       case 'NewMessage':
         final map = data as Map<String, dynamic>;
         final chatId = (map['chat_id'] as num).toInt();
         final msg = ChatMessage.fromJson(map['message'] as Map<String, dynamic>);
-        final list = List<ChatMessage>.from(_messagesByChat[chatId] ?? const []);
-        final idx = list.indexWhere((m) => m.id == msg.id);
-        if (idx >= 0) {
-          list[idx] = msg;
-        } else {
-          list.add(msg);
-          list.sort((a, b) => a.id.compareTo(b.id));
+        _upsertMessageIntoThread(_threadKey(chatId, null), msg);
+        if (msg.topicId != null) {
+          _upsertMessageIntoThread(_threadKey(chatId, msg.topicId), msg);
         }
-        _messagesByChat[chatId] = list;
         _updateDialogPreview(chatId, msg);
         notifyListeners();
 
@@ -358,13 +551,16 @@ class TeleFastRepository extends ChangeNotifier {
         final map = data as Map<String, dynamic>;
         final chatId = (map['chat_id'] as num).toInt();
         final msg = ChatMessage.fromJson(map['message'] as Map<String, dynamic>);
-        final list = List<ChatMessage>.from(_messagesByChat[chatId] ?? const []);
-        final idx = list.indexWhere((m) => m.id == msg.id);
-        if (idx >= 0) {
-          list[idx] = msg;
-          _messagesByChat[chatId] = list;
-          notifyListeners();
+        var updated = false;
+        for (final entry in _messagesByThread.entries) {
+          if (!entry.key.startsWith('${chatId}_')) continue;
+          final idx = entry.value.indexWhere((m) => m.id == msg.id);
+          if (idx >= 0) {
+            entry.value[idx] = msg;
+            updated = true;
+          }
         }
+        if (updated) notifyListeners();
 
       case 'MessagesDeleted':
         final map = data as Map<String, dynamic>;
@@ -372,12 +568,9 @@ class TeleFastRepository extends ChangeNotifier {
         final ids = (map['message_ids'] as List<dynamic>? ?? const [])
             .map((e) => (e as num).toInt())
             .toSet();
-        if (chatId != null) {
-          _messagesByChat[chatId]?.removeWhere((m) => ids.contains(m.id));
-        } else {
-          for (final list in _messagesByChat.values) {
-            list.removeWhere((m) => ids.contains(m.id));
-          }
+        for (final entry in _messagesByThread.entries) {
+          if (chatId != null && !entry.key.startsWith('${chatId}_')) continue;
+          entry.value.removeWhere((m) => ids.contains(m.id));
         }
         notifyListeners();
 
@@ -411,6 +604,12 @@ class TeleFastRepository extends ChangeNotifier {
             changed = true;
           }
         }
+        for (var i = 0; i < _contacts.length; i++) {
+          if (_contacts[i].peerId == peerId) {
+            _contacts[i] = _contacts[i].copyWith(avatarPath: path);
+            changed = true;
+          }
+        }
         if (_account != null && _account!.id == peerId) {
           _account = AccountInfo(
             id: _account!.id,
@@ -431,20 +630,137 @@ class TeleFastRepository extends ChangeNotifier {
         final path = (map['path'] as String?) ?? '';
         final width = (map['width'] as num?)?.toInt();
         final height = (map['height'] as num?)?.toInt();
-        final list = _messagesByChat[chatId];
-        if (list != null) {
-          final idx = list.indexWhere((m) => m.id == msgId);
+        var changed = false;
+        for (final entry in _messagesByThread.entries) {
+          if (!entry.key.startsWith('${chatId}_')) continue;
+          final idx = entry.value.indexWhere((m) => m.id == msgId);
           if (idx >= 0) {
-            list[idx] = list[idx].copyWith(
-              media: list[idx].media.copyWith(
+            entry.value[idx] = entry.value[idx].copyWith(
+              media: entry.value[idx].media.copyWith(
                 localPath: path,
                 width: width,
                 height: height,
               ),
             );
-            notifyListeners();
+            changed = true;
           }
         }
+        if (changed) notifyListeners();
+
+      case 'StickersLoaded':
+        final map = data as Map<String, dynamic>;
+        _favoriteStickers
+          ..clear()
+          ..addAll(
+            (map['favorites'] as List<dynamic>? ?? const [])
+                .map((e) => StickerItem.fromJson(e as Map<String, dynamic>)),
+          );
+        _recentStickers
+          ..clear()
+          ..addAll(
+            (map['recent'] as List<dynamic>? ?? const [])
+                .map((e) => StickerItem.fromJson(e as Map<String, dynamic>)),
+          );
+        _stickerPacks
+          ..clear()
+          ..addAll(
+            (map['packs'] as List<dynamic>? ?? const [])
+                .map((e) => StickerPack.fromJson(e as Map<String, dynamic>)),
+          );
+        notifyListeners();
+
+      case 'StickerThumbReady':
+        final map = data as Map<String, dynamic>;
+        final docId = (map['doc_id'] as num).toInt();
+        final path = (map['path'] as String?) ?? '';
+        var changed = false;
+        for (var i = 0; i < _favoriteStickers.length; i++) {
+          if (_favoriteStickers[i].docId == docId) {
+            _favoriteStickers[i] = _favoriteStickers[i].copyWith(localPath: path);
+            changed = true;
+          }
+        }
+        for (var i = 0; i < _recentStickers.length; i++) {
+          if (_recentStickers[i].docId == docId) {
+            _recentStickers[i] = _recentStickers[i].copyWith(localPath: path);
+            changed = true;
+          }
+        }
+        for (var p = 0; p < _stickerPacks.length; p++) {
+          final pack = _stickerPacks[p];
+          var packChanged = false;
+          final updatedStickers = pack.stickers.map((s) {
+            if (s.docId == docId) {
+              packChanged = true;
+              return s.copyWith(localPath: path);
+            }
+            return s;
+          }).toList();
+          if (packChanged) {
+            _stickerPacks[p] = pack.copyWith(stickers: updatedStickers);
+            changed = true;
+          }
+        }
+        if (changed) notifyListeners();
+
+      case 'PeerLinksLoaded':
+        final map = data as Map<String, dynamic>;
+        final chatId = (map['chat_id'] as num).toInt();
+        final links = (map['links'] as List<dynamic>? ?? const [])
+            .map((e) => SharedLink.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _linksByChat[chatId] = links;
+        notifyListeners();
+
+      case 'ContactsLoaded':
+        _loadingContacts = false;
+        _contacts
+          ..clear()
+          ..addAll(
+            (data as List<dynamic>? ?? const [])
+                .map((e) => ContactItem.fromJson(e as Map<String, dynamic>)),
+          );
+        notifyListeners();
+
+      case 'CallHistoryLoaded':
+        _loadingCalls = false;
+        _calls
+          ..clear()
+          ..addAll(
+            (data as List<dynamic>? ?? const [])
+                .map((e) => CallRecord.fromJson(e as Map<String, dynamic>)),
+          );
+        notifyListeners();
+
+      case 'ActiveSessionsLoaded':
+        _loadingSessions = false;
+        _sessions
+          ..clear()
+          ..addAll(
+            (data as List<dynamic>? ?? const [])
+                .map((e) => ActiveSessionInfo.fromJson(e as Map<String, dynamic>)),
+          );
+        notifyListeners();
+
+      case 'SessionTerminated':
+        final map = data as Map<String, dynamic>;
+        final hash = (map['hash'] as num).toInt();
+        _sessions.removeWhere((s) => s.hash == hash);
+        notifyListeners();
+
+      case 'ChatCreated':
+        final map = data as Map<String, dynamic>;
+        final chatId = (map['chat_id'] as num).toInt();
+        final title = (map['title'] as String?) ?? 'New Chat';
+        _chatCreatedController.add(CreatedChatNotice(chatId: chatId, title: title));
+
+      case 'CacheCleared':
+        final map = data as Map<String, dynamic>;
+        final freedBytes = (map['freed_bytes'] as num?)?.toInt() ?? 0;
+        final mb = (freedBytes / (1024 * 1024)).toStringAsFixed(1);
+        _toastController.add(
+          ToastNotice(message: 'Cleared $mb MB of media cache', isError: false),
+        );
 
       case 'Toast':
         final map = data as Map<String, dynamic>;
@@ -455,6 +771,18 @@ class TeleFastRepository extends ChangeNotifier {
           ),
         );
     }
+  }
+
+  void _upsertMessageIntoThread(String key, ChatMessage msg) {
+    final list = List<ChatMessage>.from(_messagesByThread[key] ?? const []);
+    final idx = list.indexWhere((m) => m.id == msg.id);
+    if (idx >= 0) {
+      list[idx] = msg;
+    } else {
+      list.add(msg);
+      list.sort((a, b) => a.id.compareTo(b.id));
+    }
+    _messagesByThread[key] = list;
   }
 
   void _updateDialogPreview(int chatId, ChatMessage msg) {
@@ -471,8 +799,9 @@ class TeleFastRepository extends ChangeNotifier {
             'Document' => '📎 ${msg.media.fileName ?? 'Document'}',
             _ => current.lastMessageText,
           };
-    final nextUnread =
-        (!msg.outgoing && _activeChatId != chatId) ? current.unreadCount + 1 : current.unreadCount;
+    final nextUnread = (!msg.outgoing && _activeChatId != chatId)
+        ? current.unreadCount + 1
+        : current.unreadCount;
     final updated = current.copyWith(
       lastMessageText: preview,
       lastMessageId: msg.id,
@@ -480,7 +809,6 @@ class TeleFastRepository extends ChangeNotifier {
       unreadCount: nextUnread,
     );
     _dialogs.removeAt(idx);
-    // Keep pinned dialogs at top; otherwise bubble to top of unpinned list.
     if (updated.pinned) {
       _dialogs.insert(0, updated);
     } else {
@@ -497,6 +825,7 @@ class TeleFastRepository extends ChangeNotifier {
   void dispose() {
     _sub?.cancel();
     _toastController.close();
+    _chatCreatedController.close();
     _ffi.dispose();
     super.dispose();
   }
