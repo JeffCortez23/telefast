@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../domain/models/telefast_models.dart';
+import '../../ui/core/widgets/avatar_view.dart';
 import '../services/telefast_ffi_service.dart';
 
 /// Single source of truth for TeleFast Mobile state, consuming events from
@@ -17,6 +18,9 @@ class TeleFastRepository extends ChangeNotifier {
   final TeleFastFfiService _ffi;
   StreamSubscription<Map<String, dynamic>>? _sub;
   File? _tweaksPrefsFile;
+  File? _recentSearchesFile;
+  Timer? _notifyCoalescer;
+  bool _disposed = false;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -93,6 +97,25 @@ class TeleFastRepository extends ChangeNotifier {
 
   DateTime? _lastTypingSent;
 
+  final List<DialogSummary> _recentSearchedChats = [];
+  List<DialogSummary> get recentSearchedChats =>
+      List.unmodifiable(_recentSearchedChats);
+
+  final Map<int, DialogSummary> _transientPeers = {};
+
+  final List<DialogSummary> _globalSearchPeers = [];
+  final List<ChatMessage> _globalSearchMessages = [];
+  List<DialogSummary> get globalSearchPeers =>
+      List.unmodifiable(_globalSearchPeers);
+  List<ChatMessage> get globalSearchMessages =>
+      List.unmodifiable(_globalSearchMessages);
+  bool _globalSearchLoading = false;
+  bool get globalSearchLoading => _globalSearchLoading;
+  String _globalSearchQuery = '';
+  String get globalSearchQuery => _globalSearchQuery;
+  String _globalSearchFilter = 'all';
+  String get globalSearchFilter => _globalSearchFilter;
+
   final StreamController<ToastNotice> _toastController =
       StreamController<ToastNotice>.broadcast();
   Stream<ToastNotice> get toasts => _toastController.stream;
@@ -100,6 +123,19 @@ class TeleFastRepository extends ChangeNotifier {
   final StreamController<CreatedChatNotice> _chatCreatedController =
       StreamController<CreatedChatNotice>.broadcast();
   Stream<CreatedChatNotice> get chatCreated => _chatCreatedController.stream;
+
+  final StreamController<JumpToMessageNotice> _jumpToMessageController =
+      StreamController<JumpToMessageNotice>.broadcast();
+  Stream<JumpToMessageNotice> get jumpToMessage =>
+      _jumpToMessageController.stream;
+
+  void _scheduleNotify() {
+    if (_disposed) return;
+    if (_notifyCoalescer?.isActive ?? false) return;
+    _notifyCoalescer = Timer(const Duration(milliseconds: 24), () {
+      if (!_disposed) notifyListeners();
+    });
+  }
 
   String _threadKey(int chatId, int? topicId) => '${chatId}_${topicId ?? 0}';
 
@@ -146,7 +182,7 @@ class TeleFastRepository extends ChangeNotifier {
     for (final d in _dialogs) {
       if (d.peerId == peerId) return d;
     }
-    return null;
+    return _transientPeers[peerId];
   }
 
   Future<void> bootstrap({int apiId = 0, String apiHash = ''}) async {
@@ -173,6 +209,26 @@ class TeleFastRepository extends ChangeNotifier {
           }
         } catch (_) {
           // Keep default TeleFastTweaks on corrupt JSON.
+        }
+      }
+
+      _recentSearchesFile = File('$configPath/recent_searches.json');
+      if (await _recentSearchesFile!.exists()) {
+        try {
+          final decoded =
+              jsonDecode(await _recentSearchesFile!.readAsString());
+          if (decoded is List) {
+            _recentSearchedChats
+              ..clear()
+              ..addAll(
+                decoded
+                    .whereType<Map<String, dynamic>>()
+                    .map(DialogSummary.fromJson)
+                    .take(15),
+              );
+          }
+        } catch (_) {
+          // Ignore corrupt recent searches cache.
         }
       }
 
@@ -364,6 +420,79 @@ class TeleFastRepository extends ChangeNotifier {
       'offset_id': oldestId,
       'auto_download': _settings.autoDownloadMedia,
     });
+  }
+
+  /// Fetch a 50-message window centered on [messageId] (for jumping to pinned messages,
+  /// reply targets, or global search message results).
+  void loadAroundMessage(int chatId, int messageId, {int? topicId}) {
+    _safeSend('LoadAroundMessage', {
+      'chat_id': chatId,
+      'topic_id': topicId,
+      'message_id': messageId,
+      'auto_download': _settings.autoDownloadMedia,
+    });
+  }
+
+  /// Run real Telegram MTProto Global Search (`contacts.search` + `messages.searchGlobal`).
+  void runGlobalSearch(String query, String filter) {
+    final trimmed = query.trim();
+    final f = filter.trim().toLowerCase();
+    _globalSearchQuery = trimmed;
+    _globalSearchFilter = f;
+    final wantsServer = trimmed.isNotEmpty ||
+        f == 'media' ||
+        f == 'links' ||
+        f == 'files' ||
+        f == 'music' ||
+        f == 'voice';
+    if (!wantsServer) {
+      _globalSearchLoading = false;
+      _globalSearchPeers.clear();
+      _globalSearchMessages.clear();
+      notifyListeners();
+      return;
+    }
+    _globalSearchLoading = true;
+    notifyListeners();
+    _safeSend('GlobalSearch', {'query': trimmed, 'filter': f});
+  }
+
+  /// Register a peer discovered via Global Search so ConversationScreen displays
+  /// its real title/avatar immediately even before it enters `_dialogs`.
+  void registerTransientPeer(DialogSummary peer) {
+    _transientPeers[peer.peerId] = peer;
+  }
+
+  void _persistRecentSearches() {
+    final file = _recentSearchesFile;
+    if (file == null) return;
+    final payload = jsonEncode(
+      _recentSearchedChats.map((d) => d.toJson()).toList(),
+    );
+    file.writeAsString(payload).ignore();
+  }
+
+  void recordRecentSearch(DialogSummary dialog) {
+    _transientPeers[dialog.peerId] = dialog;
+    _recentSearchedChats.removeWhere((d) => d.peerId == dialog.peerId);
+    _recentSearchedChats.insert(0, dialog);
+    if (_recentSearchedChats.length > 15) {
+      _recentSearchedChats.removeRange(15, _recentSearchedChats.length);
+    }
+    _persistRecentSearches();
+    notifyListeners();
+  }
+
+  void removeRecentSearch(int peerId) {
+    _recentSearchedChats.removeWhere((d) => d.peerId == peerId);
+    _persistRecentSearches();
+    notifyListeners();
+  }
+
+  void clearRecentSearches() {
+    _recentSearchedChats.clear();
+    _persistRecentSearches();
+    notifyListeners();
   }
 
   void sendText(int chatId, String text, {int? replyTo, int? topicId}) {
@@ -652,9 +781,7 @@ class TeleFastRepository extends ChangeNotifier {
   }
 
   void requestAvatarIfNeeded(int peerId, String? existingPath) {
-    if (existingPath != null &&
-        existingPath.isNotEmpty &&
-        File(existingPath).existsSync()) {
+    if (FileExistenceCache.exists(existingPath)) {
       return;
     }
     if (_requestedAvatars.add(peerId)) {
@@ -667,9 +794,7 @@ class TeleFastRepository extends ChangeNotifier {
   void requestMediaPreviewIfNeeded(int chatId, int msgId, MessageMedia media) {
     final key = '${chatId}_$msgId';
     if (media.isPhoto || media.isSticker) {
-      final hasLocal = media.localPath != null &&
-          media.localPath!.isNotEmpty &&
-          File(media.localPath!).existsSync();
+      final hasLocal = FileExistenceCache.exists(media.localPath);
       if (!hasLocal && _settings.autoDownloadMedia && _requestedPreviews.add(key)) {
         _safeSend('DownloadMedia', {
           'chat_id': chatId,
@@ -678,9 +803,7 @@ class TeleFastRepository extends ChangeNotifier {
         });
       }
     } else if (media.isVideo || media.isImageDocument) {
-      final hasThumb = media.thumbPath != null &&
-          media.thumbPath!.isNotEmpty &&
-          File(media.thumbPath!).existsSync();
+      final hasThumb = FileExistenceCache.exists(media.thumbPath);
       if (!hasThumb && _requestedPreviews.add(key)) {
         _safeSend('FetchMediaThumb', {
           'chat_id': chatId,
@@ -909,14 +1032,66 @@ class TeleFastRepository extends ChangeNotifier {
             : ChatMessage.fromJson(msgJson as Map<String, dynamic>);
         notifyListeners();
 
+      case 'JumpToMessageReady':
+        final map = data as Map<String, dynamic>;
+        _jumpToMessageController.add(
+          JumpToMessageNotice(
+            chatId: (map['chat_id'] as num).toInt(),
+            topicId: (map['topic_id'] as num?)?.toInt(),
+            messageId: (map['message_id'] as num).toInt(),
+          ),
+        );
+
+      case 'GlobalSearchResults':
+        final map = data as Map<String, dynamic>;
+        final respQuery = (map['query'] as String?) ?? '';
+        final respFilter = (map['filter'] as String?) ?? 'all';
+        if (respQuery != _globalSearchQuery ||
+            respFilter != _globalSearchFilter) {
+          break;
+        }
+        _globalSearchLoading = false;
+        final peers = (map['peers'] as List<dynamic>? ?? const [])
+            .map((e) => DialogSummary.fromJson(e as Map<String, dynamic>))
+            .toList();
+        for (final p in peers) {
+          _transientPeers[p.peerId] = p;
+          if (p.avatarPath != null) FileExistenceCache.markExists(p.avatarPath);
+        }
+        final msgs = (map['messages'] as List<dynamic>? ?? const [])
+            .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+            .toList();
+        _globalSearchPeers
+          ..clear()
+          ..addAll(peers);
+        _globalSearchMessages
+          ..clear()
+          ..addAll(msgs);
+        notifyListeners();
+
       case 'AvatarReady':
         final map = data as Map<String, dynamic>;
         final peerId = (map['peer_id'] as num).toInt();
         final path = (map['path'] as String?) ?? '';
+        FileExistenceCache.markExists(path);
         var changed = false;
         for (var i = 0; i < _dialogs.length; i++) {
           if (_dialogs[i].peerId == peerId) {
             _dialogs[i] = _dialogs[i].copyWith(avatarPath: path);
+            changed = true;
+          }
+        }
+        for (var i = 0; i < _recentSearchedChats.length; i++) {
+          if (_recentSearchedChats[i].peerId == peerId) {
+            _recentSearchedChats[i] =
+                _recentSearchedChats[i].copyWith(avatarPath: path);
+            changed = true;
+          }
+        }
+        for (var i = 0; i < _globalSearchPeers.length; i++) {
+          if (_globalSearchPeers[i].peerId == peerId) {
+            _globalSearchPeers[i] =
+                _globalSearchPeers[i].copyWith(avatarPath: path);
             changed = true;
           }
         }
@@ -937,7 +1112,7 @@ class TeleFastRepository extends ChangeNotifier {
           );
           changed = true;
         }
-        if (changed) notifyListeners();
+        if (changed) _scheduleNotify();
 
       case 'MediaDownloaded':
         final map = data as Map<String, dynamic>;
@@ -946,6 +1121,7 @@ class TeleFastRepository extends ChangeNotifier {
         final path = (map['path'] as String?) ?? '';
         final width = (map['width'] as num?)?.toInt();
         final height = (map['height'] as num?)?.toInt();
+        FileExistenceCache.markExists(path);
         var changed = false;
         for (final entry in _messagesByThread.entries) {
           if (!entry.key.startsWith('${chatId}_')) continue;
@@ -961,7 +1137,7 @@ class TeleFastRepository extends ChangeNotifier {
             changed = true;
           }
         }
-        if (changed) notifyListeners();
+        if (changed) _scheduleNotify();
 
       case 'MediaThumbReady':
         final map = data as Map<String, dynamic>;
@@ -970,6 +1146,7 @@ class TeleFastRepository extends ChangeNotifier {
         final path = (map['path'] as String?) ?? '';
         final width = (map['width'] as num?)?.toInt();
         final height = (map['height'] as num?)?.toInt();
+        FileExistenceCache.markExists(path);
         var changed = false;
         for (final entry in _messagesByThread.entries) {
           if (!entry.key.startsWith('${chatId}_')) continue;
@@ -986,7 +1163,7 @@ class TeleFastRepository extends ChangeNotifier {
             changed = true;
           }
         }
-        if (changed) notifyListeners();
+        if (changed) _scheduleNotify();
 
       case 'StickersLoaded':
         final map = data as Map<String, dynamic>;
@@ -1042,7 +1219,7 @@ class TeleFastRepository extends ChangeNotifier {
             changed = true;
           }
         }
-        if (changed) notifyListeners();
+        if (changed) _scheduleNotify();
 
       case 'PeerLinksLoaded':
         final map = data as Map<String, dynamic>;
@@ -1117,6 +1294,7 @@ class TeleFastRepository extends ChangeNotifier {
       case 'CacheCleared':
         _requestedAvatars.clear();
         _requestedPreviews.clear();
+        FileExistenceCache.clear();
         final map = data as Map<String, dynamic>;
         final freedBytes = (map['freed_bytes'] as num?)?.toInt() ?? 0;
         final mb = (freedBytes / (1024 * 1024)).toStringAsFixed(1);
@@ -1185,9 +1363,12 @@ class TeleFastRepository extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _notifyCoalescer?.cancel();
     _sub?.cancel();
     _toastController.close();
     _chatCreatedController.close();
+    _jumpToMessageController.close();
     _ffi.dispose();
     super.dispose();
   }

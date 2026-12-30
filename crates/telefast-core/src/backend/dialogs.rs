@@ -38,10 +38,10 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
                 Ok(Some(dialog)) => {
                     let (summary, peer_ref, peer_obj) = convert_dialog(&dialog, &state.paths);
                     if seen_ids.insert(summary.peer_id) {
-                        // Spawn avatar downloads only for the top 24 dialogs during startup
+                        // Spawn avatar downloads only for the top 12 dialogs during startup
                         // (viewport on-demand `FetchAvatar` handles any scrolled row) so
-                        // `messages.getHistory` never competes with a burst of 120 downloads.
-                        if avatars_spawned < 24 && summary.avatar_path.is_none() {
+                        // `messages.getHistory` gets maximum socket throughput.
+                        if avatars_spawned < 12 && summary.avatar_path.is_none() {
                             avatars_spawned += 1;
                             let st_av = Arc::clone(&state);
                             let pid = summary.peer_id;
@@ -80,9 +80,10 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
                             let st_pre = Arc::clone(&state);
                             tokio::spawn(async move {
                                 for chat_id in prefetch_ids {
-                                    // Yield immediately if user is actively opening a chat
-                                    if st_pre.active_chat_id.load(Ordering::Relaxed) != 0 {
-                                        tokio::time::sleep(std::time::Duration::from_millis(250))
+                                    // Pause prefetch completely while the user is viewing a chat
+                                    // so the active chat has 100% dedicated MTProto bandwidth.
+                                    while st_pre.active_chat_id.load(Ordering::Relaxed) != 0 {
+                                        tokio::time::sleep(std::time::Duration::from_millis(400))
                                             .await;
                                     }
                                     messages::prefetch_chat_messages(&st_pre, chat_id).await;
@@ -671,4 +672,185 @@ pub async fn toggle_mute_dialog(state: Arc<BackendState>, chat_id: i64, muted: b
     if let Err(err) = state.client.invoke(&req).await {
         state.toast(format!("Failed to update mute settings: {err}"), true);
     }
+}
+
+/// Real MTProto Global Search combining:
+/// 1. `contacts.search` for global public users, bots, groups & channels (`@username` / keywords).
+/// 2. `messages.searchGlobal` with exact `MessagesFilter` across all 7 categories
+///    (`all`, `channels`, `media`, `links`, `files`, `music`, `voice`).
+pub async fn global_search(state: Arc<BackendState>, query: String, filter: String) {
+    let trimmed = query.trim().to_owned();
+    let filter_key = filter.trim().to_lowercase();
+
+    let (tl_filter, broadcasts_only) = match filter_key.as_str() {
+        "channels" => (tl::enums::MessagesFilter::InputMessagesFilterEmpty, true),
+        "media" => (
+            tl::enums::MessagesFilter::InputMessagesFilterPhotoVideo,
+            false,
+        ),
+        "links" => (tl::enums::MessagesFilter::InputMessagesFilterUrl, false),
+        "files" => (
+            tl::enums::MessagesFilter::InputMessagesFilterDocument,
+            false,
+        ),
+        "music" => (tl::enums::MessagesFilter::InputMessagesFilterMusic, false),
+        "voice" => (
+            tl::enums::MessagesFilter::InputMessagesFilterRoundVoice,
+            false,
+        ),
+        _ => (tl::enums::MessagesFilter::InputMessagesFilterEmpty, false),
+    };
+
+    let wants_peers =
+        (filter_key == "all" || filter_key == "channels") && trimmed.chars().count() >= 2;
+    let wants_messages =
+        !trimmed.is_empty() || matches!(filter_key.as_str(), "media" | "links" | "files" | "music" | "voice");
+
+    let peers_fut = async {
+        if !wants_peers {
+            return (Vec::new(), Vec::new());
+        }
+        let req = tl::functions::contacts::Search {
+            bots: false,
+            broadcasts: filter_key == "channels",
+            q: trimmed.clone(),
+            limit: 25,
+        };
+        let Ok(tl::enums::contacts::Found::Found(found)) = state.client.invoke(&req).await else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut peer_map = std::collections::HashMap::new();
+        for u in found.users {
+            let p = Peer::User(grammers_client::peer::User::from_raw(&state.client, u));
+            peer_map.insert(p.id(), p);
+        }
+        for c in found.chats {
+            let p = Peer::from_raw(&state.client, c);
+            peer_map.insert(p.id(), p);
+        }
+        let mut out = Vec::new();
+        let mut to_cache = Vec::new();
+        let mut seen = HashSet::new();
+        for raw_peer in found.my_results.into_iter().chain(found.results) {
+            let pid = PeerId::from(raw_peer);
+            let Some(peer) = peer_map.get(&pid).cloned() else {
+                continue;
+            };
+            let bot_id = peer.id().bot_api_dialog_id_unchecked();
+            if !seen.insert(bot_id) {
+                continue;
+            }
+            let peer_ref = peer
+                .to_ref()
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| peer.id().to_ambient_ref());
+            let summary = build_summary_from_peer(&peer, peer_ref, &state.paths);
+            if filter_key == "channels" && summary.peer_kind != PeerKindTag::Channel {
+                continue;
+            }
+            to_cache.push((bot_id, peer_ref, peer));
+            out.push(summary);
+        }
+        (out, to_cache)
+    };
+
+    let msgs_fut = async {
+        if !wants_messages {
+            return (Vec::new(), Vec::new(), Vec::new());
+        }
+        let req = tl::functions::messages::SearchGlobal {
+            broadcasts_only,
+            groups_only: false,
+            users_only: false,
+            folder_id: None,
+            community: None,
+            q: trimmed.clone(),
+            filter: tl_filter,
+            min_date: 0,
+            max_date: 0,
+            offset_rate: 0,
+            offset_peer: tl::enums::InputPeer::Empty,
+            offset_id: 0,
+            limit: 35,
+        };
+        let Ok(res) = state.client.invoke(&req).await else {
+            return (Vec::new(), Vec::new(), Vec::new());
+        };
+        let (raw_msgs, raw_users, raw_chats) = messages::unpack_tl_messages(res);
+        let mut names = messages::collect_cached_peer_names(&state).await;
+        names.extend(messages::build_sender_name_map(&raw_users, &raw_chats));
+
+        let mut to_cache = Vec::new();
+        for u in raw_users {
+            let p = Peer::User(grammers_client::peer::User::from_raw(&state.client, u));
+            let bot_id = p.id().bot_api_dialog_id_unchecked();
+            let pref = p
+                .to_ref()
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| p.id().to_ambient_ref());
+            to_cache.push((bot_id, pref, p));
+        }
+        for c in raw_chats {
+            let p = Peer::from_raw(&state.client, c);
+            let bot_id = p.id().bot_api_dialog_id_unchecked();
+            let pref = p
+                .to_ref()
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| p.id().to_ambient_ref());
+            to_cache.push((bot_id, pref, p));
+        }
+
+        let mut out_msgs = Vec::with_capacity(raw_msgs.len());
+        let mut media_entries = Vec::new();
+        for raw_m in raw_msgs {
+            let chat_id = match &raw_m {
+                tl::enums::Message::Message(m) => {
+                    PeerId::from(m.peer_id.clone()).bot_api_dialog_id_unchecked()
+                }
+                tl::enums::Message::Service(s) => {
+                    PeerId::from(s.peer_id.clone()).bot_api_dialog_id_unchecked()
+                }
+                tl::enums::Message::Empty(_) => continue,
+            };
+            if let Some((mut cm, maybe_media)) =
+                messages::convert_raw_tl_message(&raw_m, chat_id, None, &names, &state.paths)
+            {
+                if let Some(m) = maybe_media {
+                    media_entries.push(((chat_id, cm.id), m));
+                }
+                if (cm.sender_name == "Member" || cm.sender_name.is_empty())
+                    && let Some(chat_title) = names.get(&chat_id).cloned()
+                {
+                    cm.sender_name = chat_title;
+                }
+                out_msgs.push(cm);
+            }
+        }
+        (out_msgs, to_cache, media_entries)
+    };
+
+    let ((peers, mut peer_cache), (found_msgs, msg_peer_cache, media_entries)) =
+        tokio::join!(peers_fut, msgs_fut);
+    peer_cache.extend(msg_peer_cache);
+    flush_peer_batch(&state, &mut peer_cache).await;
+
+    if !media_entries.is_empty() {
+        let mut idx = state.media_index.write().await;
+        for (k, m) in media_entries {
+            idx.insert(k, m);
+        }
+    }
+
+    state.events.send(BackendEvent::GlobalSearchResults {
+        query: trimmed,
+        filter: filter_key,
+        peers,
+        messages: found_msgs,
+    });
 }

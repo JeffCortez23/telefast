@@ -51,9 +51,9 @@ pub async fn select_chat(
         return;
     };
 
-    // 2. Fetch fresh messages FIRST (no competing pinned-message RPC ahead of GetHistory!)
-    //    using a fast 35-message page, then emit immediately BEFORE writing SQLite.
-    let fetched = fetch_messages_page(&state, chat_id, peer_ref, topic_id, 0, 35).await;
+    // 2. Fetch fresh messages FIRST in ONE single raw MTProto GetHistory RPC (60 msgs)
+    //    and emit immediately BEFORE touching SQLite write lock!
+    let fetched = fetch_messages_page(&state, chat_id, peer_ref, topic_id, 0, 0, 60).await;
     match fetched {
         Ok((msgs, media_entries, has_more)) => {
             if !media_entries.is_empty() {
@@ -91,7 +91,7 @@ pub async fn select_chat(
     }
 }
 
-/// Paginate older messages backward from `offset_id`.
+/// Paginate older messages backward from `offset_id` using Telegram's max single-RPC page (100 msgs).
 pub async fn load_more_messages(
     state: Arc<BackendState>,
     chat_id: i64,
@@ -102,7 +102,7 @@ pub async fn load_more_messages(
     let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
         return;
     };
-    match fetch_messages_page(&state, chat_id, peer_ref, topic_id, offset_id, 40).await {
+    match fetch_messages_page(&state, chat_id, peer_ref, topic_id, offset_id, 0, 100).await {
         Ok((msgs, media_entries, has_more)) => {
             if !media_entries.is_empty() {
                 let mut idx = state.media_index.write().await;
@@ -133,12 +133,61 @@ pub async fn load_more_messages(
     }
 }
 
+/// Fetch a 50-message window centered on `message_id` (used when jumping to a pinned message,
+/// reply target, or global search message hit that isn't loaded in memory yet).
+pub async fn load_around_message(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    topic_id: Option<i32>,
+    message_id: i32,
+    auto_download: bool,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    match fetch_messages_page(&state, chat_id, peer_ref, topic_id, message_id, -20, 50).await {
+        Ok((msgs, media_entries, has_more)) => {
+            if !media_entries.is_empty() {
+                let mut idx = state.media_index.write().await;
+                for (key, m) in media_entries {
+                    idx.insert(key, m);
+                }
+            }
+            state.events.send(BackendEvent::MessagesLoaded {
+                chat_id,
+                topic_id,
+                messages: msgs.clone(),
+                prepend: true,
+                from_cache: false,
+                has_more,
+            });
+            state.events.send(BackendEvent::JumpToMessageReady {
+                chat_id,
+                topic_id,
+                message_id,
+            });
+            let arch = Arc::clone(&state.archive);
+            let msgs_for_db = msgs.clone();
+            tokio::spawn(async move {
+                let _ = arch.upsert_messages(&msgs_for_db).await;
+            });
+            if auto_download {
+                trigger_preview_predownloads(&state, &msgs);
+            }
+        }
+        Err(err) => {
+            tracing::warn!("Failed to jump to message {message_id} in {chat_id}: {err}");
+            state.toast("Could not load that message", true);
+        }
+    }
+}
+
 /// Silently prefetch latest messages for top dialogs into SQLite archive.
 pub async fn prefetch_chat_messages(state: &BackendState, chat_id: i64) {
     let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
         return;
     };
-    if let Ok((msgs, _, _)) = fetch_messages_page(state, chat_id, peer_ref, None, 0, 25).await {
+    if let Ok((msgs, _, _)) = fetch_messages_page(state, chat_id, peer_ref, None, 0, 0, 30).await {
         let _ = state.archive.upsert_messages(&msgs).await;
     }
 }
@@ -149,99 +198,56 @@ async fn fetch_messages_page(
     peer_ref: PeerRef,
     topic_id: Option<i32>,
     offset_id: i32,
+    add_offset: i32,
     limit: usize,
 ) -> Result<(Vec<ChatMessage>, Vec<((i64, i32), Media)>, bool), grammers_client::InvocationError> {
     let mut raw_messages = Vec::with_capacity(limit);
 
-    if let Some(tid) = topic_id {
+    let res = if let Some(tid) = topic_id {
         let req = tl::functions::messages::GetReplies {
             peer: peer_ref.into(),
             msg_id: tid,
             offset_id,
             offset_date: 0,
-            add_offset: 0,
+            add_offset,
             limit: limit as i32,
             max_id: 0,
             min_id: 0,
             hash: 0,
         };
-        let res = state.client.invoke(&req).await?;
-        let (tl_msgs, tl_users, tl_chats) = unpack_tl_messages(res);
-        let names = build_sender_name_map(&tl_users, &tl_chats);
-        let has_more = !tl_msgs.is_empty();
-        let mut media_entries = Vec::new();
-        for raw_m in tl_msgs {
-            if let Some((cm, maybe_media)) =
-                convert_raw_tl_message(&raw_m, chat_id, Some(tid), &names, &state.paths)
-            {
-                if let Some(m) = maybe_media {
-                    media_entries.push(((chat_id, cm.id), m));
-                }
-                raw_messages.push(cm);
-            }
-        }
-        raw_messages.reverse();
-        populate_reply_previews(&mut raw_messages);
-        return Ok((raw_messages, media_entries, has_more));
-    }
+        state.client.invoke(&req).await?
+    } else {
+        let req = tl::functions::messages::GetHistory {
+            peer: peer_ref.into(),
+            offset_id,
+            offset_date: 0,
+            add_offset,
+            limit: limit as i32,
+            max_id: 0,
+            min_id: 0,
+            hash: 0,
+        };
+        state.client.invoke(&req).await?
+    };
 
-    let mut iter = state.client.iter_messages(peer_ref).limit(limit);
-    if offset_id > 0 {
-        iter = iter.offset_id(offset_id);
-    }
-
-    let mut fetched_msgs: Vec<Message> = Vec::new();
-    let mut media_entries = Vec::new();
-    while let Some(msg) = iter.next().await? {
-        if let Some(m) = msg.media() {
-            media_entries.push(((chat_id, msg.id()), m));
-        }
-        fetched_msgs.push(msg);
-    }
-
-    // Build peer-ID -> display-name map for resolving service message targets
-    // (e.g. `ChatAddUser { users }` / `ChatDeleteUser { user_id }`).
+    let (tl_msgs, tl_users, tl_chats) = unpack_tl_messages(res);
     let mut names = collect_cached_peer_names(state).await;
-    for msg in &fetched_msgs {
-        if let Some(sender) = msg.sender()
-            && let Some(label) = peer_display_name(sender)
-        {
-            if let Some(bare) = sender.id().bare_id() {
-                names.insert(bare, label.clone());
-            }
-            if let Some(bot_id) = sender.id().bot_api_dialog_id() {
-                names.insert(bot_id, label);
-            }
-        }
-    }
-
-    // Resolve any target user IDs referenced in service actions that aren't in `names` yet.
-    let mut missing_uids: Vec<i64> = Vec::new();
-    for msg in &fetched_msgs {
-        if let Some(action) = msg.action() {
-            collect_action_user_ids(action, &mut missing_uids);
-        }
-    }
-    missing_uids.retain(|uid| !names.contains_key(uid));
-    missing_uids.sort_unstable();
-    missing_uids.dedup();
-    if !missing_uids.is_empty() {
-        resolve_missing_user_names(state, &missing_uids, &mut names).await;
-    }
-
-    for msg in &fetched_msgs {
-        raw_messages.push(convert_message_with_names(
-            msg,
-            chat_id,
-            None,
-            &names,
-            &state.paths,
-        ));
-    }
+    names.extend(build_sender_name_map(&tl_users, &tl_chats));
 
     // Do not stop pagination just because Telegram filtered out 1-2 empty/service messages:
     // only mark `has_more = false` when the server genuinely returns zero older messages.
-    let has_more = !raw_messages.is_empty();
+    let has_more = !tl_msgs.is_empty();
+    let mut media_entries = Vec::with_capacity(tl_msgs.len() / 2);
+    for raw_m in tl_msgs {
+        if let Some((cm, maybe_media)) =
+            convert_raw_tl_message(&raw_m, chat_id, topic_id, &names, &state.paths)
+        {
+            if let Some(m) = maybe_media {
+                media_entries.push(((chat_id, cm.id), m));
+            }
+            raw_messages.push(cm);
+        }
+    }
     raw_messages.reverse();
     populate_reply_previews(&mut raw_messages);
     Ok((raw_messages, media_entries, has_more))
@@ -296,7 +302,7 @@ fn reconcile_cached_media_paths(messages: &mut [ChatMessage], paths: &AppPaths) 
     }
 }
 
-fn unpack_tl_messages(
+pub(crate) fn unpack_tl_messages(
     res: tl::enums::messages::Messages,
 ) -> (
     Vec<tl::enums::Message>,
@@ -311,7 +317,7 @@ fn unpack_tl_messages(
     }
 }
 
-fn build_sender_name_map(
+pub(crate) fn build_sender_name_map(
     users: &[tl::enums::User],
     chats: &[tl::enums::Chat],
 ) -> HashMap<i64, String> {
@@ -508,57 +514,6 @@ pub async fn collect_cached_peer_names(state: &BackendState) -> HashMap<i64, Str
     names
 }
 
-fn collect_action_user_ids(action: &tl::enums::MessageAction, out: &mut Vec<i64>) {
-    match action {
-        tl::enums::MessageAction::ChatAddUser(a) => out.extend(a.users.iter().copied()),
-        tl::enums::MessageAction::ChatDeleteUser(a) => out.push(a.user_id),
-        tl::enums::MessageAction::InviteToGroupCall(a) => out.extend(a.users.iter().copied()),
-        tl::enums::MessageAction::ChatCreate(a) => out.extend(a.users.iter().copied()),
-        _ => {}
-    }
-}
-
-async fn resolve_missing_user_names(
-    state: &BackendState,
-    uids: &[i64],
-    names: &mut HashMap<i64, String>,
-) {
-    let mut input_users = Vec::new();
-    for &uid in uids.iter().take(25) {
-        if let Some(pr) = state.resolve_peer_ref(uid).await {
-            input_users.push(tl::enums::InputUser::User(tl::types::InputUser {
-                user_id: uid,
-                access_hash: pr.auth.hash(),
-            }));
-        }
-    }
-    if input_users.is_empty() {
-        return;
-    }
-    let req = tl::functions::users::GetUsers { id: input_users };
-    if let Ok(users) = state.client.invoke(&req).await {
-        for u in users {
-            if let tl::enums::User::User(user) = u {
-                let full = format!(
-                    "{} {}",
-                    user.first_name.as_deref().unwrap_or(""),
-                    user.last_name.as_deref().unwrap_or("")
-                )
-                .trim()
-                .to_owned();
-                let label = if !full.is_empty() {
-                    full
-                } else if let Some(un) = user.username {
-                    format!("@{un}")
-                } else {
-                    continue;
-                };
-                names.insert(user.id, label);
-            }
-        }
-    }
-}
-
 /// Format any Telegram `MessageAction` (`ChatAddUser`, `ChatDeleteUser`, `ChatJoinedByLink`,
 /// `ContactSignUp`, `PinMessage`, `PhoneCall`, etc.) into readable Telegram Desktop text.
 #[must_use]
@@ -707,7 +662,7 @@ pub fn format_service_action(
     }
 }
 
-fn convert_raw_tl_message(
+pub(crate) fn convert_raw_tl_message(
     raw: &tl::enums::Message,
     chat_id: i64,
     topic_id: Option<i32>,

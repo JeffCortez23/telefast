@@ -571,6 +571,44 @@ class DialogSummary {
       avatarPath: json['avatar_path'] as String?,
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'peer_id': peerId,
+      'peer_kind': switch (peerKind) {
+        PeerKind.group => 'Group',
+        PeerKind.channel => 'Channel',
+        PeerKind.user => 'User',
+      },
+      'title': title,
+      'username': username,
+      'last_message_text': lastMessageText,
+      'last_message_id': lastMessageId,
+      'last_message_date': lastMessageDate,
+      'unread_count': unreadCount,
+      'pinned': pinned,
+      'archived': archived,
+      'muted': muted,
+      'is_forum': isForum,
+      'is_contact': isContact,
+      'is_bot': isBot,
+      'is_verified': isVerified,
+      'online': online,
+      'members_count': membersCount,
+      'avatar_path': avatarPath,
+    };
+  }
+}
+
+class JumpToMessageNotice {
+  const JumpToMessageNotice({
+    required this.chatId,
+    required this.messageId,
+    this.topicId,
+  });
+  final int chatId;
+  final int messageId;
+  final int? topicId;
 }
 
 class ChatFolder {

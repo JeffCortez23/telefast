@@ -34,6 +34,29 @@ String avatarInitials(String title) {
   return '$first$second'.toUpperCase();
 }
 
+/// Lightweight in-memory cache of verified on-disk file paths so scrolling
+/// `ListView.builder` frames never block the UI thread with repeated `stat()` syscalls.
+class FileExistenceCache {
+  static final Map<String, bool> _cache = {};
+
+  static bool exists(String? path) {
+    if (path == null || path.isEmpty) return false;
+    final cached = _cache[path];
+    if (cached != null) return cached;
+    final ok = File(path).existsSync();
+    if (_cache.length > 4000) _cache.clear();
+    _cache[path] = ok;
+    return ok;
+  }
+
+  static void markExists(String? path) {
+    if (path == null || path.isEmpty) return;
+    _cache[path] = true;
+  }
+
+  static void clear() => _cache.clear();
+}
+
 class AvatarView extends StatelessWidget {
   const AvatarView({
     super.key,
@@ -72,15 +95,16 @@ class AvatarView extends StatelessWidget {
       );
     }
 
-    final file = (avatarPath != null && avatarPath!.isNotEmpty)
-        ? File(avatarPath!)
-        : null;
-    final hasFile = file != null && file.existsSync();
+    final hasFile = FileExistenceCache.exists(avatarPath);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final decodePx = (radius * 2 * dpr).clamp(64, 240).round();
 
     final circle = CircleAvatar(
       radius: radius,
       backgroundColor: avatarColorForPeer(peerId),
-      backgroundImage: hasFile ? FileImage(file) : null,
+      backgroundImage: hasFile
+          ? ResizeImage(FileImage(File(avatarPath!)), width: decodePx)
+          : null,
       child: hasFile
           ? null
           : Text(

@@ -259,6 +259,22 @@ async fn run_backend(
                         .await;
                 });
             }
+            BackendCommand::LoadAroundMessage {
+                chat_id,
+                topic_id,
+                message_id,
+                auto_download,
+            } => {
+                tokio::spawn(async move {
+                    messages::load_around_message(st, chat_id, topic_id, message_id, auto_download)
+                        .await;
+                });
+            }
+            BackendCommand::GlobalSearch { query, filter } => {
+                tokio::spawn(async move {
+                    dialogs::global_search(st, query, filter).await;
+                });
+            }
             BackendCommand::LoadForumTopics { chat_id } => {
                 tokio::spawn(async move {
                     dialogs::load_forum_topics(st, chat_id).await;

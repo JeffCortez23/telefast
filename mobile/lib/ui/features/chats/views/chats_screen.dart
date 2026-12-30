@@ -325,6 +325,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
             )
           else
             ListView.separated(
+              scrollCacheExtent: const ScrollCacheExtent.pixels(650),
               padding: EdgeInsets.fromLTRB(
                 0,
                 headerHeight,
@@ -366,9 +367,10 @@ class _ChatsScreenState extends State<ChatsScreen> {
                   onLongPress: () => _showChatContextMenu(d),
                 );
 
-                if (_editMode) return row;
+                if (_editMode) return RepaintBoundary(child: row);
 
-                return Dismissible(
+                return RepaintBoundary(
+                  child: Dismissible(
                   key: ValueKey('chat-${d.peerId}'),
                   background: Container(
                     color: const Color(0xFF007AFF),
@@ -445,6 +447,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                     return false;
                   },
                   child: row,
+                ),
                 );
               },
             ),

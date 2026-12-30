@@ -12,10 +12,11 @@ class LiquidGlassSurface extends StatelessWidget {
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(28)),
     this.padding,
-    this.blurSigma = 24,
+    this.blurSigma = 10,
     this.tintColor,
     this.enabled = true,
     this.elevated = true,
+    this.useBackdrop = false,
   });
 
   final Widget child;
@@ -25,6 +26,7 @@ class LiquidGlassSurface extends StatelessWidget {
   final Color? tintColor;
   final bool enabled;
   final bool elevated;
+  final bool useBackdrop;
 
   @override
   Widget build(BuildContext context) {
@@ -47,24 +49,42 @@ class LiquidGlassSurface extends StatelessWidget {
     }
 
     final baseTint = tintColor ??
-        (isDark ? const Color(0xD91A1C22) : const Color(0xECFFFFFF));
+        (useBackdrop
+            ? (isDark ? const Color(0xDB1A1C22) : const Color(0xE8FFFFFF))
+            : (isDark ? const Color(0xEE1A1C22) : const Color(0xF5FFFFFF)));
     final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.13)
+        ? Colors.white.withValues(alpha: 0.12)
         : Colors.black.withValues(alpha: 0.07);
+
+    final shadows = elevated
+        ? [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.08),
+              blurRadius: isDark ? 14 : 11,
+              offset: const Offset(0, 3),
+              spreadRadius: -1,
+            ),
+          ]
+        : null;
+
+    if (!useBackdrop) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          color: baseTint,
+          border: Border.all(color: borderColor, width: 0.7),
+          boxShadow: shadows,
+        ),
+        child: padding != null
+            ? Padding(padding: padding!, child: child)
+            : child,
+      );
+    }
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        boxShadow: elevated
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.09),
-                  blurRadius: isDark ? 18 : 14,
-                  offset: const Offset(0, 4),
-                  spreadRadius: -1,
-                ),
-              ]
-            : null,
+        boxShadow: shadows,
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
@@ -181,8 +201,9 @@ class LiquidGlassTabBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
         child: LiquidGlassSurface(
           borderRadius: BorderRadius.circular(31),
-          blurSigma: 26,
+          blurSigma: 12,
           enabled: glassEnabled,
+          useBackdrop: true,
           padding: const EdgeInsets.all(4),
           child: SizedBox(
             height: 54,

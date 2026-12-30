@@ -589,6 +589,16 @@ pub enum BackendCommand {
         offset_id: i32,
         auto_download: bool,
     },
+    LoadAroundMessage {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        message_id: i32,
+        auto_download: bool,
+    },
+    GlobalSearch {
+        query: String,
+        filter: String,
+    },
     LoadForumTopics {
         chat_id: i64,
     },
@@ -755,6 +765,17 @@ pub enum BackendEvent {
     PinnedMessageLoaded {
         chat_id: i64,
         message: Option<ChatMessage>,
+    },
+    JumpToMessageReady {
+        chat_id: i64,
+        topic_id: Option<i32>,
+        message_id: i32,
+    },
+    GlobalSearchResults {
+        query: String,
+        filter: String,
+        peers: Vec<DialogSummary>,
+        messages: Vec<ChatMessage>,
     },
     NewMessage {
         chat_id: i64,

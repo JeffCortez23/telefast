@@ -30,12 +30,14 @@ class ConversationScreen extends StatefulWidget {
     required this.chatId,
     this.topicId,
     this.topicTitle,
+    this.initialJumpMessageId,
   });
 
   final TeleFastRepository repository;
   final int chatId;
   final int? topicId;
   final String? topicTitle;
+  final int? initialJumpMessageId;
 
   @override
   State<ConversationScreen> createState() => _ConversationScreenState();
@@ -66,6 +68,11 @@ class _ConversationScreenState extends State<ConversationScreen> {
   int _voiceRecordSecs = 0;
   Timer? _voiceTimer;
   final Map<int, String> _translationsByMsgId = {};
+  final Map<int, GlobalKey> _messageKeys = {};
+  int? _highlightedMessageId;
+  Timer? _highlightTimer;
+  StreamSubscription<JumpToMessageNotice>? _jumpSub;
+  int _lastKnownMsgCount = 0;
 
   @override
   void initState() {
@@ -80,24 +87,109 @@ class _ConversationScreenState extends State<ConversationScreen> {
         setState(() => _showPicker = false);
       }
     });
+    _jumpSub = widget.repository.jumpToMessage.listen((notice) {
+      if (!mounted) return;
+      if (notice.chatId == widget.chatId && notice.topicId == widget.topicId) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _scrollToLoadedMessage(notice.messageId);
+        });
+      }
+    });
+    if (widget.initialJumpMessageId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _jumpToMessage(widget.initialJumpMessageId!);
+      });
+    }
+  }
+
+  void _pulseHighlight(int msgId) {
+    _highlightTimer?.cancel();
+    setState(() => _highlightedMessageId = msgId);
+    _highlightTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted && _highlightedMessageId == msgId) {
+        setState(() => _highlightedMessageId = null);
+      }
+    });
+  }
+
+  void _scrollToLoadedMessage(int targetId) {
+    final messages =
+        widget.repository.messagesFor(widget.chatId, topicId: widget.topicId);
+    final idx = messages.indexWhere((m) => m.id == targetId);
+    if (idx < 0) return;
+
+    _pulseHighlight(targetId);
+    final keyCtx = _messageKeys[targetId]?.currentContext;
+    if (keyCtx != null) {
+      Scrollable.ensureVisible(
+        keyCtx,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+        alignment: 0.45,
+      );
+      return;
+    }
+
+    if (!_scrollController.hasClients) return;
+    final revIndex = messages.length - 1 - idx;
+    final maxExtent = _scrollController.position.maxScrollExtent;
+    final fraction = messages.length <= 1
+        ? 0.0
+        : (revIndex / (messages.length - 1)).clamp(0.0, 1.0);
+    final approxOffset = (maxExtent * fraction).clamp(0.0, maxExtent);
+    _scrollController
+        .animateTo(
+          approxOffset,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        )
+        .then((_) {
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _messageKeys[targetId]?.currentContext;
+        if (ctx != null && mounted) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: 0.45,
+          );
+        }
+      });
+    });
+  }
+
+  void _jumpToMessage(int targetId) {
+    HapticFeedback.selectionClick();
+    final messages =
+        widget.repository.messagesFor(widget.chatId, topicId: widget.topicId);
+    if (messages.any((m) => m.id == targetId)) {
+      _scrollToLoadedMessage(targetId);
+      return;
+    }
+    widget.repository.loadAroundMessage(
+      widget.chatId,
+      targetId,
+      topicId: widget.topicId,
+    );
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final px = _scrollController.position.pixels;
-    final shouldShowFab = px > 240;
+    final shouldShowFab = px > 260;
     if (shouldShowFab != _showScrollToBottom) {
       setState(() => _showScrollToBottom = shouldShowFab);
     }
 
-    if (px >= _scrollController.position.maxScrollExtent - 160 &&
+    if (px >= _scrollController.position.maxScrollExtent - 900 &&
         !_loadingOlder &&
         widget.repository
             .hasMoreMessages(widget.chatId, topicId: widget.topicId)) {
       _loadingOlder = true;
       widget.repository
           .loadMoreMessages(widget.chatId, topicId: widget.topicId);
-      Future<void>.delayed(const Duration(milliseconds: 900), () {
+      Future<void>.delayed(const Duration(milliseconds: 1200), () {
         if (mounted) _loadingOlder = false;
       });
     }
@@ -105,6 +197,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
   @override
   void dispose() {
+    _jumpSub?.cancel();
+    _highlightTimer?.cancel();
     _voiceTimer?.cancel();
     _voiceRecorder?.dispose();
     if (_editingMessage == null) {
@@ -1177,6 +1271,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
         final dialog = repo.dialogById(widget.chatId);
         final allMessages =
             repo.messagesFor(widget.chatId, topicId: widget.topicId);
+        if (allMessages.length != _lastKnownMsgCount) {
+          _lastKnownMsgCount = allMessages.length;
+          _loadingOlder = false;
+        }
         final messages = _inChatSearching && _inChatQuery.trim().isNotEmpty
             ? allMessages
                 .where(
@@ -1237,8 +1335,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
               if (settings.showWallpaper)
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: DoodleWallpaperPainter(tint: colors.doodleTint),
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: DoodleWallpaperPainter(
+                          tint: colors.doodleTint,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1266,6 +1368,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
                               : ListView.builder(
                                   controller: _scrollController,
                                   reverse: true,
+                                  scrollCacheExtent:
+                                      const ScrollCacheExtent.pixels(700),
                                   keyboardDismissBehavior:
                                       tweaks.hideKeyboardOnScroll
                                           ? ScrollViewKeyboardDismissBehavior
@@ -1303,6 +1407,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
                                     final isSelected =
                                         _selectedMessageIds.contains(msg.id);
+                                    final isHighlighted =
+                                        _highlightedMessageId == msg.id;
+                                    final msgKey = _messageKeys.putIfAbsent(
+                                      msg.id,
+                                      GlobalKey.new,
+                                    );
 
                                     if (!msg.isService && !msg.media.isNone) {
                                       repo.requestMediaPreviewIfNeeded(
@@ -1312,65 +1422,78 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                       );
                                     }
 
-                                    Widget rowWidget = msg.isService
-                                        ? _ServicePill(
-                                            text: msg.text,
-                                            colors: colors,
-                                            glassEnabled: glass,
-                                          )
-                                        : _IosMessageRow(
-                                            message: msg,
-                                            showSender: !msg.outgoing &&
-                                                dialog?.peerKind !=
-                                                    PeerKind.user &&
-                                                msg.senderName.isNotEmpty &&
-                                                (prevMsg == null ||
-                                                    prevMsg.senderId !=
-                                                        msg.senderId ||
-                                                    prevMsg.isService ||
-                                                    needsDateHeader),
-                                            showTail: isLastInGroup &&
-                                                !tweaks.disableBubbleTails,
-                                            selectMode: _selectMode,
-                                            selected: isSelected,
-                                            timeText: _formatClock(
-                                              msg.date,
-                                              settings.use24hTime,
-                                              tweaks.showSecondsInTime,
-                                            ),
-                                            fontSize: settings.messageFontSize,
-                                            cornerRadius:
-                                                settings.bubbleCornerRadius,
-                                            allowJumbo: settings.largeEmoji,
-                                            stickerSize: tweaks.stickerSize,
-                                            hideTimeOnSticker:
-                                                tweaks.hideTimeOnSticker,
-                                            translatedText:
-                                                _translationsByMsgId[msg.id],
-                                            colors: colors,
-                                            onTap: _selectMode
-                                                ? () {
-                                                    setState(() {
-                                                      if (!_selectedMessageIds
-                                                          .add(msg.id)) {
-                                                        _selectedMessageIds
-                                                            .remove(msg.id);
-                                                      }
-                                                    });
-                                                  }
-                                                : null,
-                                            onLongPress: () =>
-                                                _showIosContextMenu(msg),
-                                            onDoubleTap: () =>
-                                                _handleDoubleTap(msg),
-                                            onTapPhoto: (p) =>
-                                                _openLightbox(p, msg.text),
-                                            onDownloadMedia: () => repo
-                                                .downloadMedia(
-                                                  widget.chatId,
-                                                  msg.id,
+                                    Widget rowWidget = KeyedSubtree(
+                                      key: msgKey,
+                                      child: RepaintBoundary(
+                                        child: msg.isService
+                                            ? _ServicePill(
+                                                text: msg.text,
+                                                colors: colors,
+                                                glassEnabled: glass,
+                                              )
+                                            : _IosMessageRow(
+                                                message: msg,
+                                                showSender: !msg.outgoing &&
+                                                    dialog?.peerKind !=
+                                                        PeerKind.user &&
+                                                    msg.senderName.isNotEmpty &&
+                                                    (prevMsg == null ||
+                                                        prevMsg.senderId !=
+                                                            msg.senderId ||
+                                                        prevMsg.isService ||
+                                                        needsDateHeader),
+                                                showTail: isLastInGroup &&
+                                                    !tweaks.disableBubbleTails,
+                                                selectMode: _selectMode,
+                                                selected: isSelected,
+                                                highlighted: isHighlighted,
+                                                timeText: _formatClock(
+                                                  msg.date,
+                                                  settings.use24hTime,
+                                                  tweaks.showSecondsInTime,
                                                 ),
-                                          );
+                                                fontSize:
+                                                    settings.messageFontSize,
+                                                cornerRadius:
+                                                    settings.bubbleCornerRadius,
+                                                allowJumbo: settings.largeEmoji,
+                                                stickerSize: tweaks.stickerSize,
+                                                hideTimeOnSticker:
+                                                    tweaks.hideTimeOnSticker,
+                                                translatedText:
+                                                    _translationsByMsgId[msg.id],
+                                                colors: colors,
+                                                onTap: _selectMode
+                                                    ? () {
+                                                        setState(() {
+                                                          if (!_selectedMessageIds
+                                                              .add(msg.id)) {
+                                                            _selectedMessageIds
+                                                                .remove(msg.id);
+                                                          }
+                                                        });
+                                                      }
+                                                    : null,
+                                                onTapReply:
+                                                    msg.replyToId != null
+                                                        ? () => _jumpToMessage(
+                                                              msg.replyToId!,
+                                                            )
+                                                        : null,
+                                                onLongPress: () =>
+                                                    _showIosContextMenu(msg),
+                                                onDoubleTap: () =>
+                                                    _handleDoubleTap(msg),
+                                                onTapPhoto: (p) =>
+                                                    _openLightbox(p, msg.text),
+                                                onDownloadMedia: () => repo
+                                                    .downloadMedia(
+                                                      widget.chatId,
+                                                      msg.id,
+                                                    ),
+                                              ),
+                                      ),
+                                    );
 
                                     if (!msg.isService &&
                                         !_selectMode &&
@@ -1856,55 +1979,66 @@ class _ConversationScreenState extends State<ConversationScreen> {
                           LiquidGlassSurface(
                             enabled: glass,
                             borderRadius: BorderRadius.circular(18),
-                            blurSigma: 24,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 2.5,
-                                  height: 24,
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.primary,
-                                    borderRadius: BorderRadius.circular(2),
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () => _jumpToMessage(pinned.id),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
                                   ),
-                                ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                  child: Row(
                                     children: [
-                                      Text(
-                                        'Pinned Message',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
+                                      Container(
+                                        width: 2.5,
+                                        height: 24,
+                                        decoration: BoxDecoration(
                                           color: theme.colorScheme.primary,
+                                          borderRadius:
+                                              BorderRadius.circular(2),
                                         ),
                                       ),
-                                      Text(
-                                        pinned.text.isNotEmpty
-                                            ? pinned.text.replaceAll('\n', ' ')
-                                            : '[${pinned.media.kind}]',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: colors.secondaryText,
+                                      const SizedBox(width: 9),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Pinned Message',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color:
+                                                    theme.colorScheme.primary,
+                                              ),
+                                            ),
+                                            Text(
+                                              pinned.text.isNotEmpty
+                                                  ? pinned.text
+                                                      .replaceAll('\n', ' ')
+                                                  : '[${pinned.media.kind}]',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                color: colors.secondaryText,
+                                              ),
+                                            ),
+                                          ],
                                         ),
+                                      ),
+                                      Icon(
+                                        CupertinoIcons.pin,
+                                        size: 16,
+                                        color: colors.secondaryText,
                                       ),
                                     ],
                                   ),
                                 ),
-                                Icon(
-                                  CupertinoIcons.pin,
-                                  size: 16,
-                                  color: colors.secondaryText,
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ],
@@ -2172,7 +2306,8 @@ class _ConversationScreenState extends State<ConversationScreen> {
               LiquidGlassSurface(
                 enabled: transparentBars,
                 borderRadius: BorderRadius.circular(25),
-                blurSigma: 28,
+                blurSigma: 10,
+                useBackdrop: true,
                 padding: const EdgeInsets.fromLTRB(4, 3, 4, 3),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -2379,6 +2514,7 @@ class _IosMessageRow extends StatelessWidget {
     required this.showTail,
     required this.selectMode,
     required this.selected,
+    this.highlighted = false,
     required this.timeText,
     required this.fontSize,
     required this.cornerRadius,
@@ -2388,6 +2524,7 @@ class _IosMessageRow extends StatelessWidget {
     this.translatedText,
     required this.colors,
     this.onTap,
+    this.onTapReply,
     required this.onLongPress,
     required this.onDoubleTap,
     required this.onTapPhoto,
@@ -2399,6 +2536,7 @@ class _IosMessageRow extends StatelessWidget {
   final bool showTail;
   final bool selectMode;
   final bool selected;
+  final bool highlighted;
   final String timeText;
   final double fontSize;
   final double cornerRadius;
@@ -2408,6 +2546,7 @@ class _IosMessageRow extends StatelessWidget {
   final String? translatedText;
   final TeleFastColors colors;
   final VoidCallback? onTap;
+  final VoidCallback? onTapReply;
   final VoidCallback onLongPress;
   final VoidCallback onDoubleTap;
   final void Function(String path) onTapPhoto;
@@ -2422,11 +2561,9 @@ class _IosMessageRow extends StatelessWidget {
         outgoing ? colors.bubbleTextOutgoing : colors.bubbleTextIncoming;
     final maxWidth = MediaQuery.of(context).size.width * 0.78;
     final mediaPath = message.media.localPath;
-    final hasLocalMedia =
-        mediaPath != null && mediaPath.isNotEmpty && File(mediaPath).existsSync();
+    final hasLocalMedia = FileExistenceCache.exists(mediaPath);
     final thumbPath = message.media.thumbPath;
-    final hasThumb =
-        thumbPath != null && thumbPath.isNotEmpty && File(thumbPath).existsSync();
+    final hasThumb = FileExistenceCache.exists(thumbPath);
 
     String formatBytes(int? bytes) {
       final b = bytes ?? 0;
@@ -2459,7 +2596,7 @@ class _IosMessageRow extends StatelessWidget {
               outgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
             Image.file(
-              File(mediaPath),
+              File(mediaPath!),
               width: stickerSize,
               height: stickerSize,
               fit: BoxFit.contain,
@@ -2580,35 +2717,38 @@ class _IosMessageRow extends StatelessWidget {
                   ),
                 ),
               if (message.replyPreview != null)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 5),
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                  decoration: BoxDecoration(
-                    color: outgoing
-                        ? Colors.white.withValues(alpha: 0.14)
-                        : theme.colorScheme.primary.withValues(alpha: 0.09),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border(
-                      left: BorderSide(
-                        color: outgoing
-                            ? Colors.white.withValues(alpha: 0.85)
-                            : theme.colorScheme.primary,
-                        width: 2.5,
+                GestureDetector(
+                  onTap: onTapReply,
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 5),
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                    decoration: BoxDecoration(
+                      color: outgoing
+                          ? Colors.white.withValues(alpha: 0.14)
+                          : theme.colorScheme.primary.withValues(alpha: 0.09),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border(
+                        left: BorderSide(
+                          color: outgoing
+                              ? Colors.white.withValues(alpha: 0.85)
+                              : theme.colorScheme.primary,
+                          width: 2.5,
+                        ),
                       ),
                     ),
-                  ),
-                  child: Text(
-                    message.replyPreview!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: textColor.withValues(alpha: 0.88),
+                    child: Text(
+                      message.replyPreview!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: textColor.withValues(alpha: 0.88),
+                      ),
                     ),
                   ),
                 ),
               if (message.media.isPhoto) ...[
-                if (hasLocalMedia)
+                if (hasLocalMedia && mediaPath != null)
                   GestureDetector(
                     onTap: () => onTapPhoto(mediaPath),
                     child: Stack(
@@ -2625,6 +2765,7 @@ class _IosMessageRow extends StatelessWidget {
                             child: Image.file(
                               File(mediaPath),
                               fit: BoxFit.cover,
+                              cacheWidth: 720,
                             ),
                           ),
                         ),
@@ -2711,7 +2852,7 @@ class _IosMessageRow extends StatelessWidget {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => VideoPlayerLightbox(
-                            filePath: mediaPath,
+                            filePath: mediaPath!,
                             caption: message.text,
                           ),
                         ),
@@ -2732,7 +2873,11 @@ class _IosMessageRow extends StatelessWidget {
                           fit: StackFit.expand,
                           children: [
                             if (hasThumb)
-                              Image.file(File(thumbPath), fit: BoxFit.cover)
+                              Image.file(
+                                File(thumbPath!),
+                                fit: BoxFit.cover,
+                                cacheWidth: 640,
+                              )
                             else
                               Container(
                                 color: Colors.black.withValues(alpha: 0.38),
@@ -2825,7 +2970,7 @@ class _IosMessageRow extends StatelessWidget {
               ] else if (message.media.isImageDocument &&
                   (hasLocalMedia || hasThumb)) ...[
                 GestureDetector(
-                  onTap: () => onTapPhoto(hasLocalMedia ? mediaPath : thumbPath!),
+                  onTap: () => onTapPhoto(hasLocalMedia ? mediaPath! : thumbPath!),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(
                       (cornerRadius - 3).clamp(6, 16),
@@ -2838,8 +2983,9 @@ class _IosMessageRow extends StatelessWidget {
                             maxWidth: 268,
                           ),
                           child: Image.file(
-                            File(hasLocalMedia ? mediaPath : thumbPath!),
+                            File(hasLocalMedia ? mediaPath! : thumbPath!),
                             fit: BoxFit.cover,
+                            cacheWidth: 720,
                           ),
                         ),
                         Positioned(
@@ -2967,7 +3113,7 @@ class _IosMessageRow extends StatelessWidget {
                 GestureDetector(
                   onTap: () {
                     if (hasLocalMedia) {
-                      OpenFilex.open(mediaPath);
+                      OpenFilex.open(mediaPath!);
                     } else {
                       onDownloadMedia();
                     }
@@ -3210,9 +3356,10 @@ class _IosMessageRow extends StatelessWidget {
       );
     }
 
-    return Container(
-      color: selected
-          ? theme.colorScheme.primary.withValues(alpha: 0.18)
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      color: selected || highlighted
+          ? theme.colorScheme.primary.withValues(alpha: highlighted ? 0.24 : 0.18)
           : Colors.transparent,
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
