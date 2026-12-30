@@ -782,22 +782,26 @@ async fn load_contacts(state: Arc<BackendState>) {
 }
 
 async fn load_call_history(state: Arc<BackendState>) {
-    let req = tl::functions::messages::SearchGlobal {
-        broadcasts_only: false,
-        groups_only: false,
-        users_only: true,
-        folder_id: None,
-        community: None,
+    // Official Telegram MTProto API requires `messages.search` with `InputPeer::Empty`
+    // for `InputMessagesFilterPhoneCalls` (`messages.searchGlobal` rejects it with 400 INPUT_FILTER_INVALID).
+    let req = tl::functions::messages::Search {
+        peer: tl::enums::InputPeer::Empty,
         q: String::new(),
+        from_id: None,
+        saved_peer_id: None,
+        saved_reaction: None,
+        top_msg_id: None,
         filter: tl::enums::MessagesFilter::InputMessagesFilterPhoneCalls(
             tl::types::InputMessagesFilterPhoneCalls { missed: false },
         ),
         min_date: 0,
         max_date: 0,
-        offset_rate: 0,
-        offset_peer: tl::enums::InputPeer::Empty,
         offset_id: 0,
-        limit: 40,
+        add_offset: 0,
+        limit: 50,
+        max_id: 0,
+        min_id: 0,
+        hash: 0,
     };
     match state.client.invoke(&req).await {
         Ok(res) => {
@@ -808,8 +812,9 @@ async fn load_call_history(state: Arc<BackendState>) {
                 tl::enums::messages::Messages::NotModified(_) => (Vec::new(), Vec::new(), Vec::new()),
             };
             let mut user_names = HashMap::new();
-            for u in raw_users {
-                if let tl::enums::User::User(u) = u {
+            let mut peers_to_cache = Vec::new();
+            for raw_user in raw_users {
+                if let tl::enums::User::User(ref u) = raw_user {
                     let full = format!(
                         "{} {}",
                         u.first_name.as_deref().unwrap_or(""),
@@ -819,12 +824,29 @@ async fn load_call_history(state: Arc<BackendState>) {
                     .to_owned();
                     let label = if !full.is_empty() {
                         full
-                    } else if let Some(un) = u.username {
+                    } else if let Some(ref un) = u.username {
                         format!("@{un}")
                     } else {
                         format!("User {}", u.id)
                     };
                     user_names.insert(u.id, label);
+                    let pref = PeerRef {
+                        id: PeerId::user_unchecked(u.id),
+                        auth: PeerAuth::from_hash(u.access_hash.unwrap_or(0)),
+                    };
+                    let pobj = Peer::User(grammers_client::peer::User::from_raw(
+                        &state.client,
+                        raw_user.clone(),
+                    ));
+                    peers_to_cache.push((u.id, pref, pobj));
+                }
+            }
+            if !peers_to_cache.is_empty() {
+                let mut refs_guard = state.cached_peers.write().await;
+                let mut objs_guard = state.peer_objects.write().await;
+                for (pid, pref, pobj) in peers_to_cache {
+                    refs_guard.insert(pid, pref);
+                    objs_guard.insert(pid, pobj);
                 }
             }
             let cached_names = messages::collect_cached_peer_names(&state).await;
