@@ -158,58 +158,109 @@ class SettingsScreen extends StatelessWidget {
                   ],
                   const SizedBox(height: 20),
 
-                  // Standalone Quick Action Pills (1:1 to iOS 26 Settings Mockup)
-                  _IosSettingsGroup(
-                    children: [
-                      InkWell(
-                        onTap: () => showMyProfileSheet(context, repository),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 13,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                CupertinoIcons.camera,
-                                size: 21,
-                                color: theme.colorScheme.primary,
-                              ),
-                              const SizedBox(width: 14),
-                              Text(
-                                'Change Profile Photo',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
+                  // Main Settings Card matching reference `#05`
                   _IosSettingsGroup(
                     children: [
                       _IosSettingsTile(
                         icon: CupertinoIcons.person_fill,
-                        iconBg: const Color(0xFFFF375F),
-                        title: 'My Profile',
-                        showDivider: false,
+                        iconBg: const Color(0xFF007AFF),
+                        title: 'Account',
+                        subtitle: 'Number, Username, Bio',
                         onTap: () => showMyProfileSheet(context, repository),
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.paintbrush_fill,
+                        iconBg: const Color(0xFF5856D6),
+                        title: 'Chat Settings',
+                        subtitle:
+                            'Wallpaper, ${repository.settings.themeMode.label}, corners',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => AppearanceSettingsScreen(
+                                repository: repository,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.smiley_fill,
+                        iconBg: const Color(0xFFFF2D55),
+                        title: 'Chat & Emoji',
+                        subtitle: 'Jumbo emojis, quick reactions, typing',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatEmojiSettingsScreen(
+                                repository: repository,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.tray_2_fill,
+                        iconBg: const Color(0xFF34C759),
+                        title: 'Data and Storage',
+                        subtitle: 'Media download settings, local cache',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => DataStorageSettingsScreen(
+                                repository: repository,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.folder_fill,
+                        iconBg: const Color(0xFF32ADE6),
+                        title: 'Chat Folders',
+                        subtitle: 'Sort chats into folders',
+                        trailingText: '${repository.folders.length}',
+                        onTap: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                '${repository.folders.length} Telegram folders synced live via MTProto',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.device_laptop,
+                        iconBg: const Color(0xFFFF9500),
+                        title: 'Devices',
+                        subtitle: 'Manage connected devices',
+                        trailingText: repository.sessions.isNotEmpty
+                            ? '${repository.sessions.length}'
+                            : null,
+                        showDivider: false,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ActiveSessionsScreen(
+                                repository: repository,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 14),
+
+                  // Dedicated Power Tweaks Card (`#05` Ajustes adicionales)
                   _IosSettingsGroup(
                     children: [
                       _IosSettingsTile(
                         icon: CupertinoIcons.sparkles,
                         iconBg: const Color(0xFFAF52DE),
                         title: 'TeleFast Tweaks',
-                        trailingText: 'Power',
+                        subtitle: 'Translate, gestures, privacy & Liquid Glass',
                         showDivider: false,
                         onTap: () {
                           Navigator.of(context).push(
@@ -224,122 +275,44 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
 
-              // Section 1: Core Telegram shortcuts
-              _IosSettingsGroup(
-                children: [
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.bookmark_fill,
-                    iconBg: const Color(0xFF007AFF),
-                    title: 'Saved Messages',
-                    onTap: () {
-                      if (acc != null) {
-                        repository.selectChat(acc.id);
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => ConversationScreen(
-                              repository: repository,
-                              chatId: acc.id,
+                  // Shortcuts Card
+                  _IosSettingsGroup(
+                    children: [
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.bookmark_fill,
+                        iconBg: const Color(0xFF2AABEE),
+                        title: 'Saved Messages',
+                        onTap: () {
+                          if (acc != null) {
+                            repository.selectChat(acc.id);
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ConversationScreen(
+                                  repository: repository,
+                                  chatId: acc.id,
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.phone_fill,
+                        iconBg: const Color(0xFF34C759),
+                        title: 'Recent Calls',
+                        showDivider: false,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  CallsScreen(repository: repository),
                             ),
-                          ),
-                        );
-                      }
-                    },
+                          );
+                        },
+                      ),
+                    ],
                   ),
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.phone_fill,
-                    iconBg: const Color(0xFF34C759),
-                    title: 'Recent Calls',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => CallsScreen(repository: repository),
-                        ),
-                      );
-                    },
-                  ),
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.device_laptop,
-                    iconBg: const Color(0xFFFF9500),
-                    title: 'Devices',
-                    trailingText: repository.sessions.isNotEmpty
-                        ? '${repository.sessions.length}'
-                        : null,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              ActiveSessionsScreen(repository: repository),
-                        ),
-                      );
-                    },
-                  ),
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.folder_fill,
-                    iconBg: const Color(0xFF32ADE6),
-                    title: 'Chat Folders',
-                    trailingText: '${repository.folders.length}',
-                    showDivider: false,
-                    onTap: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            '${repository.folders.length} Telegram folders synced live via MTProto',
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-
-              // Section 2: Appearance, Chat & Emoji, Data & Storage
-              _IosSettingsGroup(
-                children: [
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.paintbrush_fill,
-                    iconBg: const Color(0xFF5856D6),
-                    title: 'Appearance',
-                    trailingText: repository.settings.themeMode.label,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              AppearanceSettingsScreen(repository: repository),
-                        ),
-                      );
-                    },
-                  ),
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.smiley_fill,
-                    iconBg: const Color(0xFFFF2D55),
-                    title: 'Chat & Emoji',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              ChatEmojiSettingsScreen(repository: repository),
-                        ),
-                      );
-                    },
-                  ),
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.tray_2_fill,
-                    iconBg: const Color(0xFF30B0C7),
-                    title: 'Data and Storage',
-                    showDivider: false,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              DataStorageSettingsScreen(repository: repository),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
+                  const SizedBox(height: 14),
 
               // Section 3: Engine & Sign Out
               _IosSettingsGroup(
@@ -1455,6 +1428,7 @@ class _IosSettingsTile extends StatelessWidget {
     required this.iconBg,
     required this.title,
     required this.onTap,
+    this.subtitle,
     this.trailingText,
     this.showDivider = true,
     this.showChevron = true,
@@ -1463,6 +1437,7 @@ class _IosSettingsTile extends StatelessWidget {
   final IconData icon;
   final Color iconBg;
   final String title;
+  final String? subtitle;
   final VoidCallback onTap;
   final String? trailingText;
   final bool showDivider;
@@ -1481,19 +1456,40 @@ class _IosSettingsTile extends StatelessWidget {
             child: Row(
               children: [
                 Container(
-                  width: 30,
-                  height: 30,
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
                     color: iconBg,
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(icon, color: Colors.white, size: 16.5),
+                  child: Icon(icon, color: Colors.white, size: 17),
                 ),
                 const SizedBox(width: 13),
                 Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(fontSize: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 1.5),
+                        Text(
+                          subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 if (trailingText != null)

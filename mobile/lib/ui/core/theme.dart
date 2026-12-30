@@ -231,12 +231,10 @@ ThemeData buildTeleFastTheme(
         ],
       );
 
-    // Authentic Telegram iOS Day ("Classic Light")
+    // Authentic TeleFast Day (Crisp White + Vibrant Azure Outgoing Bubbles + Liquid Glass)
     case TeleFastThemeMode.light:
-      final accent = overrideColor ?? const Color(0xFF007AFF);
-      final outgoing = overrideColor == null
-          ? const Color(0xFFE1FEC6)
-          : Color.lerp(Colors.white, accent, 0.16)!;
+      final accent = overrideColor ?? const Color(0xFF2AABEE);
+      final outgoing = overrideColor ?? const Color(0xFF3390EC);
       return ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
@@ -244,37 +242,37 @@ ThemeData buildTeleFastTheme(
         colorScheme: ColorScheme.light(
           primary: accent,
           onPrimary: _onAccentFor(accent),
-          surface: const Color(0xFFF7F7F8),
-          onSurface: const Color(0xFF000000),
+          surface: const Color(0xFFF5F7FA),
+          onSurface: const Color(0xFF111827),
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xD9F7F7F8),
-          foregroundColor: Color(0xFF000000),
+          backgroundColor: Color(0xD9FFFFFF),
+          foregroundColor: Color(0xFF111827),
           elevation: 0,
           scrolledUnderElevation: 0,
           centerTitle: true,
         ),
         extensions: [
           TeleFastColors(
-            chatBackground: const Color(0xFFDCEBE2),
+            chatBackground: const Color(0xFFD6E4F0),
             chatWallpaperGradient: const [
-              Color(0xFFD8EED9),
-              Color(0xFFCDE5F0),
-              Color(0xFFD9ECDD),
-              Color(0xFFE7F2D4),
+              Color(0xFFCDE1F2),
+              Color(0xFFDCEBF7),
+              Color(0xFFD2E5F3),
+              Color(0xFFE3EEF8),
             ],
             bubbleIncoming: Colors.white,
             bubbleOutgoing: outgoing,
-            bubbleTextIncoming: const Color(0xFF000000),
-            bubbleTextOutgoing: const Color(0xFF000000),
-            servicePillBg: const Color(0xB39EB2C5),
-            secondaryText: const Color(0xFF8E8E93),
-            subtleBorder: const Color(0xFFD1D1D6),
-            doodleTint: const Color(0xFF3E7A5B).withValues(alpha: 0.11),
-            iosGroupedBg: const Color(0xFFF2F2F7),
+            bubbleTextIncoming: const Color(0xFF111827),
+            bubbleTextOutgoing: Colors.white,
+            servicePillBg: const Color(0x99738DA6),
+            secondaryText: const Color(0xFF7B8794),
+            subtleBorder: const Color(0xFFE2E8F0),
+            doodleTint: const Color(0xFF47739E).withValues(alpha: 0.11),
+            iosGroupedBg: const Color(0xFFF2F4F7),
             iosCardBg: Colors.white,
-            iosBarBg: const Color(0xD9F7F7F8),
-            iosSearchFill: const Color(0xFFE5E5EA),
+            iosBarBg: const Color(0xD9FFFFFF),
+            iosSearchFill: const Color(0xFFF0F2F5),
           ),
         ],
       );

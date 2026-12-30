@@ -18,6 +18,7 @@ import '../../../core/emoji_catalog.dart';
 import '../../../core/liquid_glass.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
+import '../../calls/views/call_screen.dart';
 import 'chat_info_screen.dart';
 import 'emoji_sticker_picker.dart';
 import 'media_players.dart';
@@ -1574,48 +1575,93 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                         ),
                                       ),
                                     )
-                                  : Center(
-                                      child: LiquidGlassButton(
-                                        enabled: glass,
-                                        height: 42,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                          vertical: 4,
-                                        ),
-                                        onTap: _openChatInfo,
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Text(
-                                              _selectMode
-                                                  ? '${_selectedMessageIds.length} Selected'
-                                                  : headerTitle,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 14.5,
-                                                fontWeight: FontWeight.w700,
-                                                height: 1.15,
+                                  : LiquidGlassSurface(
+                                      enabled: glass,
+                                      borderRadius: BorderRadius.circular(22),
+                                      blurSigma: 28,
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(22),
+                                          onTap: _openChatInfo,
+                                          child: SizedBox(
+                                            height: 44,
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                5,
+                                                4,
+                                                14,
+                                                4,
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  AvatarView(
+                                                    peerId: widget.chatId,
+                                                    title:
+                                                        dialog?.title ?? 'Chat',
+                                                    avatarPath:
+                                                        dialog?.avatarPath,
+                                                    radius: 17,
+                                                    online:
+                                                        dialog?.online ?? false,
+                                                  ),
+                                                  const SizedBox(width: 9),
+                                                  Expanded(
+                                                    child: Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment
+                                                              .center,
+                                                      children: [
+                                                        Text(
+                                                          _selectMode
+                                                              ? '${_selectedMessageIds.length} Selected'
+                                                              : headerTitle,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 14.5,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            height: 1.15,
+                                                          ),
+                                                        ),
+                                                        if (!_selectMode &&
+                                                            subtitle.isNotEmpty)
+                                                          Text(
+                                                            subtitle,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              height: 1.15,
+                                                              color: dialog
+                                                                          ?.online ==
+                                                                      true
+                                                                  ? theme
+                                                                      .colorScheme
+                                                                      .primary
+                                                                  : colors
+                                                                      .secondaryText,
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
-                                            if (!_selectMode &&
-                                                subtitle.isNotEmpty)
-                                              Text(
-                                                subtitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  height: 1.15,
-                                                  color: dialog?.online == true
-                                                      ? theme
-                                                          .colorScheme.primary
-                                                      : colors.secondaryText,
-                                                ),
-                                              ),
-                                          ],
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1644,18 +1690,163 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                 ),
                               )
                             else
-                              LiquidGlassButton(
+                              LiquidGlassSurface(
                                 enabled: glass,
-                                height: 42,
-                                minWidth: 42,
-                                padding: const EdgeInsets.all(2),
-                                onTap: _openChatInfo,
-                                child: AvatarView(
-                                  peerId: widget.chatId,
-                                  title: dialog?.title ?? 'Chat',
-                                  avatarPath: dialog?.avatarPath,
-                                  radius: 18,
-                                  online: dialog?.online ?? false,
+                                borderRadius: BorderRadius.circular(21),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 2),
+                                child: SizedBox(
+                                  height: 42,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (dialog?.peerKind == PeerKind.user &&
+                                          dialog?.peerId != repo.account?.id)
+                                        IconButton(
+                                          tooltip: 'Voice Call',
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 36,
+                                            minHeight: 38,
+                                          ),
+                                          icon: Icon(
+                                            CupertinoIcons.phone_fill,
+                                            size: 18.5,
+                                            color: theme.colorScheme.onSurface,
+                                          ),
+                                          onPressed: () => CallScreen.launch(
+                                            context,
+                                            repository: repo,
+                                            peerId: widget.chatId,
+                                            peerTitle: dialog?.title ?? 'Chat',
+                                            video: false,
+                                            avatarPath: dialog?.avatarPath,
+                                          ),
+                                        )
+                                      else
+                                        IconButton(
+                                          tooltip: 'Search in chat',
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 36,
+                                            minHeight: 38,
+                                          ),
+                                          icon: Icon(
+                                            CupertinoIcons.search,
+                                            size: 18.5,
+                                            color: theme.colorScheme.onSurface,
+                                          ),
+                                          onPressed: () => setState(
+                                            () => _inChatSearching = true,
+                                          ),
+                                        ),
+                                      PopupMenuButton<String>(
+                                        padding: EdgeInsets.zero,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(18),
+                                        ),
+                                        color: colors.iosCardBg,
+                                        icon: Icon(
+                                          CupertinoIcons.ellipsis_vertical,
+                                          size: 18.5,
+                                          color: theme.colorScheme.onSurface,
+                                        ),
+                                        onSelected: (v) {
+                                          switch (v) {
+                                            case 'mute':
+                                              if (dialog != null) {
+                                                repo.toggleMuteDialog(
+                                                  dialog.peerId,
+                                                  !dialog.muted,
+                                                );
+                                              }
+                                            case 'search':
+                                              setState(
+                                                () => _inChatSearching = true,
+                                              );
+                                            case 'video_call':
+                                              CallScreen.launch(
+                                                context,
+                                                repository: repo,
+                                                peerId: widget.chatId,
+                                                peerTitle:
+                                                    dialog?.title ?? 'Chat',
+                                                video: true,
+                                                avatarPath: dialog?.avatarPath,
+                                              );
+                                            case 'info':
+                                              _openChatInfo();
+                                          }
+                                        },
+                                        itemBuilder: (_) => [
+                                          PopupMenuItem(
+                                            value: 'mute',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  dialog?.muted == true
+                                                      ? CupertinoIcons.bell
+                                                      : CupertinoIcons
+                                                          .bell_slash,
+                                                  size: 18,
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Text(
+                                                  dialog?.muted == true
+                                                      ? 'Unmute'
+                                                      : 'Mute',
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'search',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  CupertinoIcons.search,
+                                                  size: 18,
+                                                ),
+                                                SizedBox(width: 10),
+                                                Text('Search'),
+                                              ],
+                                            ),
+                                          ),
+                                          if (dialog?.peerKind ==
+                                                  PeerKind.user &&
+                                              dialog?.peerId !=
+                                                  repo.account?.id)
+                                            const PopupMenuItem(
+                                              value: 'video_call',
+                                              child: Row(
+                                                children: [
+                                                  Icon(
+                                                    CupertinoIcons.videocam,
+                                                    size: 18,
+                                                  ),
+                                                  SizedBox(width: 10),
+                                                  Text('Video Call'),
+                                                ],
+                                              ),
+                                            ),
+                                          const PopupMenuItem(
+                                            value: 'info',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  CupertinoIcons.info_circle,
+                                                  size: 18,
+                                                ),
+                                                SizedBox(width: 10),
+                                                Text('View Profile'),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                           ],
@@ -1975,25 +2166,37 @@ class _ConversationScreenState extends State<ConversationScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  // Unified Telegram iOS 26 Liquid Glass Input Capsule (`[📎 Message 😊]`)
+                  // Unified Floating Liquid Glass Input Pill (`[😊 Message 📎]`, matches `#07/#12/#16`)
                   Expanded(
                     child: LiquidGlassSurface(
                       enabled: transparentBars,
-                      borderRadius: BorderRadius.circular(22),
+                      borderRadius: BorderRadius.circular(23),
                       blurSigma: 28,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           IconButton(
-                            tooltip: 'Attach media or file',
+                            tooltip: 'Emoji & Stickers',
                             padding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
                             constraints: const BoxConstraints(),
                             icon: Icon(
-                              CupertinoIcons.paperclip,
-                              color: colors.secondaryText,
-                              size: 20.5,
+                              _showPicker
+                                  ? CupertinoIcons.keyboard
+                                  : CupertinoIcons.smiley,
+                              size: 21.5,
+                              color: _showPicker
+                                  ? theme.colorScheme.primary
+                                  : colors.secondaryText,
                             ),
-                            onPressed: _pickAndSendAttachment,
+                            onPressed: () {
+                              if (_showPicker) {
+                                setState(() => _showPicker = false);
+                                _composerFocus.requestFocus();
+                              } else {
+                                _composerFocus.unfocus();
+                                setState(() => _showPicker = true);
+                              }
+                            },
                           ),
                           Expanded(
                             child: TextField(
@@ -2028,33 +2231,22 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Emoji & Stickers',
+                            tooltip: 'Attach media or file',
                             padding: const EdgeInsets.fromLTRB(4, 9, 10, 9),
                             constraints: const BoxConstraints(),
                             icon: Icon(
-                              _showPicker
-                                  ? CupertinoIcons.keyboard
-                                  : CupertinoIcons.smiley,
-                              size: 21,
-                              color: _showPicker
-                                  ? theme.colorScheme.primary
-                                  : colors.secondaryText,
+                              CupertinoIcons.paperclip,
+                              color: colors.secondaryText,
+                              size: 20.5,
                             ),
-                            onPressed: () {
-                              if (_showPicker) {
-                                setState(() => _showPicker = false);
-                                _composerFocus.requestFocus();
-                              } else {
-                                _composerFocus.unfocus();
-                                setState(() => _showPicker = true);
-                              }
-                            },
+                            onPressed: _pickAndSendAttachment,
                           ),
                         ],
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
+                  // Vibrant Circular Telegram Blue Mic / Video Note / Send FAB (matches `#07/#12/#16`)
                   GestureDetector(
                     onLongPress: hasText
                         ? null
@@ -2062,35 +2254,38 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             HapticFeedback.selectionClick();
                             setState(() => _videoNoteMode = !_videoNoteMode);
                           },
-                    child: LiquidGlassButton(
-                      enabled: transparentBars,
-                      height: 42,
-                      minWidth: 42,
-                      padding: EdgeInsets.zero,
-                      tintColor: hasText
-                          ? theme.colorScheme.primary.withValues(alpha: 0.94)
-                          : null,
-                      onTap: hasText
-                          ? _send
-                          : () {
-                              if (_videoNoteMode) {
-                                _captureCameraVideo(roundMessage: true);
-                              } else {
-                                _startVoiceRecording();
-                              }
-                            },
-                      child: Icon(
-                        _editingMessage != null
-                            ? CupertinoIcons.checkmark_alt
-                            : (hasText
-                                ? CupertinoIcons.arrow_up
-                                : (_videoNoteMode
-                                    ? CupertinoIcons.video_camera
-                                    : CupertinoIcons.mic)),
-                        color: hasText
-                            ? theme.colorScheme.onPrimary
-                            : theme.colorScheme.onSurface,
-                        size: 20.5,
+                    child: Material(
+                      color: theme.colorScheme.primary,
+                      shape: const CircleBorder(),
+                      elevation: 3,
+                      shadowColor:
+                          theme.colorScheme.primary.withValues(alpha: 0.4),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: hasText
+                            ? _send
+                            : () {
+                                if (_videoNoteMode) {
+                                  _captureCameraVideo(roundMessage: true);
+                                } else {
+                                  _startVoiceRecording();
+                                }
+                              },
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Icon(
+                            _editingMessage != null
+                                ? CupertinoIcons.checkmark_alt
+                                : (hasText
+                                    ? CupertinoIcons.arrow_up
+                                    : (_videoNoteMode
+                                        ? CupertinoIcons.video_camera_solid
+                                        : CupertinoIcons.mic_fill)),
+                            color: theme.colorScheme.onPrimary,
+                            size: 21,
+                          ),
+                        ),
                       ),
                     ),
                   ),
