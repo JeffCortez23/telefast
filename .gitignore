@@ -8,3 +8,5 @@
 *.db-shm
 .DS_Store
 Thumbs.db
+mobile/android/app/src/main/jniLibs/
+mobile/ios/Frameworks/

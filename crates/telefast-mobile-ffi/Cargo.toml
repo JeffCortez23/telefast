@@ -1,0 +1,18 @@
+[package]
+name = "telefast-mobile-ffi"
+version.workspace = true
+edition.workspace = true
+description = "C ABI FFI bridge exposing telefast-core to Flutter (Android & iOS)"
+
+[lib]
+name = "telefast_mobile_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+telefast-core = { path = "../telefast-core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

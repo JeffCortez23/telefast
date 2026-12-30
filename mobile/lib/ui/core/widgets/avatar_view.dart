@@ -1,0 +1,100 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+const List<Color> _avatarPalette = [
+  Color(0xFFE17076),
+  Color(0xFFEEA34E),
+  Color(0xFF7BC862),
+  Color(0xFF65AADD),
+  Color(0xFF6EC9CB),
+  Color(0xFFA695E7),
+  Color(0xFFEE7AAE),
+];
+
+Color avatarColorForPeer(int peerId) {
+  final idx = peerId.abs() % _avatarPalette.length;
+  return _avatarPalette[idx];
+}
+
+String avatarInitials(String title) {
+  final parts = title
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return '?';
+  if (parts.length == 1) {
+    final runes = parts[0].runes.take(2).toList();
+    return String.fromCharCodes(runes).toUpperCase();
+  }
+  final first = String.fromCharCode(parts[0].runes.first);
+  final second = String.fromCharCode(parts[1].runes.first);
+  return '$first$second'.toUpperCase();
+}
+
+class AvatarView extends StatelessWidget {
+  const AvatarView({
+    super.key,
+    required this.peerId,
+    required this.title,
+    this.avatarPath,
+    this.radius = 24,
+    this.online = false,
+  });
+
+  final int peerId;
+  final String title;
+  final String? avatarPath;
+  final double radius;
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) {
+    final file = (avatarPath != null && avatarPath!.isNotEmpty)
+        ? File(avatarPath!)
+        : null;
+    final hasFile = file != null && file.existsSync();
+
+    final circle = CircleAvatar(
+      radius: radius,
+      backgroundColor: avatarColorForPeer(peerId),
+      backgroundImage: hasFile ? FileImage(file) : null,
+      child: hasFile
+          ? null
+          : Text(
+              avatarInitials(title),
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: radius * 0.72,
+              ),
+            ),
+    );
+
+    if (!online) return circle;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        circle,
+        Positioned(
+          right: 0,
+          bottom: 0,
+          child: Container(
+            width: radius * 0.52,
+            height: radius * 0.52,
+            decoration: BoxDecoration(
+              color: const Color(0xFF22C55E),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Theme.of(context).scaffoldBackgroundColor,
+                width: 2,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

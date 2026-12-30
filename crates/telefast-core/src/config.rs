@@ -41,4 +41,35 @@ impl AppConfig {
 
         Ok(Self { api_id, api_hash })
     }
+
+    /// Resolve credentials for mobile builds where explicit values may be supplied
+    /// from Flutter (`--dart-define`) or embedded at Rust build time via `option_env!`.
+    pub fn from_mobile_or_build(api_id: i32, api_hash: Option<&str>) -> Result<Self> {
+        let resolved_id = if api_id > 0 {
+            api_id
+        } else {
+            option_env!("API_ID")
+                .context("API_ID is missing. Pass API_ID via --dart-define or compile-time env.")?
+                .trim()
+                .parse()
+                .context("Compile-time API_ID must be a valid 32-bit integer")?
+        };
+
+        let resolved_hash = api_hash
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                option_env!("API_HASH")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .context("API_HASH is missing. Pass API_HASH via --dart-define or compile-time env.")?;
+
+        Ok(Self {
+            api_id: resolved_id,
+            api_hash: resolved_hash,
+        })
+    }
 }

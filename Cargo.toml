@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/telefast-core",
     "crates/telefast-desktop",
+    "crates/telefast-mobile-ffi",
 ]
 default-members = ["crates/telefast-desktop"]
 

@@ -518,7 +518,8 @@ pub struct StickerPack {
     pub stickers: Vec<StickerItem>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
 pub enum AuthState {
     #[default]
     Connecting,
@@ -537,7 +538,7 @@ pub enum AuthState {
     Authorized(AccountInfo),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WarmBootData {
     pub account: Option<AccountInfo>,
     pub dialogs: Vec<DialogSummary>,
@@ -545,7 +546,7 @@ pub struct WarmBootData {
     pub settings: UserSettings,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SharedLink {
     pub msg_id: i32,
     pub url: String,
@@ -553,8 +554,9 @@ pub struct SharedLink {
     pub date: i64,
 }
 
-/// Commands dispatched from the egui UI to the background Tokio worker.
-#[derive(Clone, Debug)]
+/// Commands dispatched from any UI frontend (Desktop or Mobile) to the background Tokio worker.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
 pub enum BackendCommand {
     RefreshQr,
     SwitchToPhoneLogin,
@@ -684,7 +686,8 @@ pub enum BackendCommand {
 }
 
 /// Events emitted from the Tokio backend back to the UI thread.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
 pub enum BackendEvent {
     WarmBoot(WarmBootData),
     AuthStateChanged(AuthState),
