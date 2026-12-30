@@ -4,10 +4,12 @@ use anyhow::{Context, Result};
 use libsql::{Builder, Connection, Database, params};
 use tokio::sync::Mutex;
 
+use crate::backend::sync_state::SyncState;
 use crate::model::{AccountInfo, ChatFolder, ChatMessage, DialogSummary, UserSettings, WarmBootData};
 
 const KEY_SETTINGS: &str = "user_settings";
 const KEY_ACCOUNT: &str = "account_info";
+const KEY_SYNC_STATE: &str = "sync_state";
 const ARCHIVE_SCHEMA_VERSION: i64 = 2;
 
 /// Local SQLite WAL persistence layer powered by `libsql`.
@@ -223,6 +225,27 @@ impl Archive {
             .await?;
         }
         tx.commit().await?;
+        Ok(())
+    }
+
+    /// Load the persisted MTProto delta-sync cursor (`pts`, `qts`, `date`, `seq`).
+    pub async fn load_sync_state(&self) -> Result<SyncState> {
+        let conn = self.read_conn.lock().await;
+        Ok(load_kv_locked::<SyncState>(&conn, KEY_SYNC_STATE)
+            .await
+            .unwrap_or_default())
+    }
+
+    /// Persist the MTProto delta-sync cursor (`pts`, `qts`, `date`, `seq`).
+    pub async fn save_sync_state(&self, sync: &SyncState) -> Result<()> {
+        let json = serde_json::to_string(sync)?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![KEY_SYNC_STATE, json],
+        )
+        .await?;
         Ok(())
     }
 
@@ -510,6 +533,21 @@ mod tests {
             .expect("load after delete");
         assert_eq!(after_del.len(), 1);
         assert_eq!(after_del[0].id, 2);
+
+        let sync = SyncState {
+            pts: 1234,
+            qts: 56,
+            date: 1700001234,
+            seq: 9,
+        };
+        archive
+            .save_sync_state(&sync)
+            .await
+            .expect("save sync state");
+        assert_eq!(
+            archive.load_sync_state().await.expect("load sync state"),
+            sync
+        );
 
         drop(archive);
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,8 +1,10 @@
 pub mod auth;
 pub mod calls;
 pub mod dialogs;
+pub mod file_loader;
 pub mod media;
 pub mod messages;
+pub mod sync_state;
 pub mod updates;
 
 use std::collections::HashMap;
@@ -39,6 +41,7 @@ pub struct BackendState {
     pub cached_peers: RwLock<HashMap<i64, PeerRef>>,
     pub peer_objects: RwLock<HashMap<i64, Peer>>,
     pub media_index: RwLock<HashMap<(i64, i32), Media>>,
+    pub file_loader: Arc<file_loader::FileLoader>,
     pub media_sem: Arc<Semaphore>,
     pub avatar_sem: Arc<Semaphore>,
     pub sticker_sem: Arc<Semaphore>,
@@ -174,6 +177,7 @@ async fn run_backend(
         cached_peers: RwLock::new(initial_peers),
         peer_objects: RwLock::new(HashMap::new()),
         media_index: RwLock::new(HashMap::new()),
+        file_loader: Arc::new(file_loader::FileLoader::default()),
         media_sem: Arc::new(Semaphore::new(4)),
         avatar_sem: Arc::new(Semaphore::new(3)),
         sticker_sem: Arc::new(Semaphore::new(4)),
@@ -236,6 +240,7 @@ async fn run_backend(
                 auto_download,
             } => {
                 st.active_chat_id.store(chat_id, Ordering::Relaxed);
+                st.file_loader.prioritize_chat(chat_id);
                 tokio::spawn(async move {
                     messages::select_chat(st, chat_id, topic_id, auto_download).await;
                 });
@@ -635,12 +640,16 @@ pub async fn on_authorized(state: Arc<BackendState>) {
             account,
         )));
 
-    // Start live MTProto update stream once.
+    // Start live MTProto update stream once + recover missed messages via delta sync (`pts`/`qts`).
     if !state.updates_started.swap(true, Ordering::SeqCst)
         && let Some(rx) = state.updates_rx.lock().await.take()
     {
         updates::spawn_updates_loop(Arc::clone(&state), rx);
     }
+    let st_diff = Arc::clone(&state);
+    tokio::spawn(async move {
+        sync_state::sync_difference(st_diff).await;
+    });
 
     // Load dialogs + folders progressively. Stickers are spawned ONLY AFTER initial
     // dialogs sync completes so they never contend for the MTProto socket at boot.

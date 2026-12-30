@@ -8,6 +8,7 @@ use grammers_tl_types as tl;
 use tokio::sync::Semaphore;
 
 use crate::backend::BackendState;
+use crate::backend::file_loader::{DownloadPriority, FileKey};
 use crate::ffmpeg;
 use crate::model::{BackendEvent, StickerItem, StickerPack};
 use crate::paths::AppPaths;
@@ -129,7 +130,11 @@ pub async fn download_peer_avatar(state: Arc<BackendState>, peer_id: i64, peer: 
         return;
     };
 
-    let Ok(_permit) = state.avatar_sem.acquire().await else {
+    let Some(_lease) = state
+        .file_loader
+        .acquire(FileKey::Avatar(peer_id), dc_id, DownloadPriority::Normal, None)
+        .await
+    else {
         return;
     };
 
@@ -220,7 +225,20 @@ pub async fn download_message_media(
         }
     };
 
-    let Ok(_permit) = state.media_sem.acquire().await else {
+    let is_active_chat =
+        state.active_chat_id.load(std::sync::atomic::Ordering::Relaxed) == chat_id;
+    let priority = if save_to.is_some() {
+        DownloadPriority::Urgent
+    } else if is_active_chat {
+        DownloadPriority::High
+    } else {
+        DownloadPriority::Normal
+    };
+    let Some(_lease) = state
+        .file_loader
+        .acquire(FileKey::Media(chat_id, msg_id), 0, priority, Some(chat_id))
+        .await
+    else {
         return;
     };
 

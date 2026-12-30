@@ -4670,6 +4670,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "telefast-mobile-rs"
+version = "0.3.0"
+dependencies = [
+ "android-activity",
+ "anyhow",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "image",
+ "jiff",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "telefast-core",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "winit",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
