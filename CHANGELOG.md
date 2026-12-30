@@ -4,6 +4,13 @@ All notable changes to **TeleFast** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-29
+
+### Fixed
+- **ZapFast-style bubble shrink-wrapping:** Every message bubble (incoming, outgoing, photos, replies, and short messages) now measures and hugs its exact content width instead of stretching to `560 px`.
+- **Compact photo framing:** Photo bubbles now use tight `5 px` padding with captions fitted neatly to the image width.
+- **Inline timestamps:** Short single-line messages render time + read checkmarks inline beside the text instead of adding an extra empty line underneath.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

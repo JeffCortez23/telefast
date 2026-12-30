@@ -575,7 +575,9 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                 None
                             };
 
-                            // Measure footer metadata first so the bubble always has enough width & height for it.
+                            // Measure footer metadata + exact content width first so EVERY bubble
+                            // (incoming, outgoing, photo, reply, or short word) shrink-wraps tightly
+                            // to its content just like ZapFast — zero stretched empty space!
                             let time_text = format_time_hm(msg.date, use_24h);
                             let mut meta_parts = Vec::new();
                             if let Some(views) = msg.views {
@@ -594,37 +596,132 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                             let check_w = if msg.outgoing { 16.0 } else { 0.0 };
                             let min_footer_w = meta_galley.size().x + check_w + 4.0;
 
+                            let is_photo_bubble = matches!(msg.media, MediaKind::Photo { .. });
+                            let pad_x: i8 = if is_photo_bubble { 5 } else { 11 };
+                            let pad_y: i8 = if is_photo_bubble { 5 } else { 7 };
+                            let inner_cap_w = (max_bubble_w - f32::from(pad_x) * 2.0).max(160.0);
+
+                            let has_text = !msg.text.trim().is_empty();
+                            let has_media = !matches!(msg.media, MediaKind::None);
+                            let text_galley_opt = has_text.then(|| {
+                                ui.painter().layout(
+                                    msg.text.clone(),
+                                    font_regular(msg_font_size),
+                                    text_color,
+                                    inner_cap_w,
+                                )
+                            });
+                            let text_w = text_galley_opt.as_ref().map_or(0.0, |g| g.size().x);
+                            let is_single_line_text = text_galley_opt
+                                .as_ref()
+                                .is_some_and(|g| g.rows.len() <= 1 && !msg.text.contains('\n'));
+
+                            // Inline timestamp next to short single-line text (ZapFast style!)
+                            let inline_footer = has_text
+                                && !has_media
+                                && msg.reactions.is_empty()
+                                && is_single_line_text
+                                && (text_w + 10.0 + min_footer_w <= inner_cap_w);
+
+                            let mut needed_w = if inline_footer {
+                                text_w + 10.0 + min_footer_w
+                            } else {
+                                text_w.max(min_footer_w)
+                            };
+
+                            if show_sender {
+                                let sg = ui.painter().layout_no_wrap(
+                                    msg.sender_name.clone(),
+                                    font_semibold(12.5),
+                                    palette.text,
+                                );
+                                needed_w = needed_w.max(sg.size().x);
+                            }
+                            if let Some(ref fwd) = msg.forwarded_from {
+                                let fg = ui.painter().layout_no_wrap(
+                                    format!("Forwarded from {fwd}"),
+                                    font_medium(11.5),
+                                    palette.accent,
+                                );
+                                needed_w = needed_w.max(fg.size().x);
+                            }
+                            if msg.reply_to_id.is_some() {
+                                let preview = msg
+                                    .reply_preview
+                                    .as_deref()
+                                    .unwrap_or("Replied message");
+                                let rg = ui.painter().layout_no_wrap(
+                                    truncate_chars(preview, 68),
+                                    font_regular(11.5),
+                                    palette.secondary,
+                                );
+                                // Reply box padding (16) + accent bar (2.5) + spacing (8)
+                                needed_w = needed_w.max(rg.size().x + 28.0);
+                            }
+                            match &msg.media {
+                                MediaKind::Photo { width, height, .. } => {
+                                    let ps = compute_photo_display_size(*width, *height, inner_cap_w);
+                                    needed_w = needed_w.max(ps.x);
+                                }
+                                MediaKind::Video { .. }
+                                | MediaKind::Audio { .. }
+                                | MediaKind::Document { .. } => {
+                                    needed_w = needed_w.max(240.0_f32.min(inner_cap_w));
+                                }
+                                MediaKind::WebPage { .. } if show_link_previews => {
+                                    needed_w = needed_w.max(230.0_f32.min(inner_cap_w));
+                                }
+                                _ => {}
+                            }
+                            if !msg.reactions.is_empty() {
+                                let rx_w: f32 = msg
+                                    .reactions
+                                    .iter()
+                                    .map(|r| 44.0 + r.count.to_string().len() as f32 * 7.0)
+                                    .sum();
+                                needed_w = needed_w.max(rx_w);
+                            }
+
+                            let bubble_inner_w = needed_w.clamp(min_footer_w, inner_cap_w);
+
                             // Measure & draw bubble contents on a deferred paint layer so we paint
                             // the exact `epaint::Mesh` bubble behind the content.
-                            // Use `ui.vertical` (never `with_layout` spanning full width) so BOTH
-                            // incoming and outgoing bubbles shrink-wrap cleanly around photos & text!
                             let bg_idx = ui.painter().add(egui::Shape::Noop);
                             let mut media_resp_for_menu: Option<egui::Response> = None;
                             let bubble_resp = Frame::NONE
-                                .inner_margin(Margin::symmetric(12, 8))
+                                .inner_margin(Margin::symmetric(pad_x, pad_y))
                                 .show(ui, |ui| {
-                                    ui.set_max_width(max_bubble_w);
-                                    ui.set_min_width(min_footer_w);
+                                    ui.set_width(bubble_inner_w);
                                     ui.vertical(|ui| {
-                                        ui.set_max_width(max_bubble_w);
+                                        ui.set_width(bubble_inner_w);
                                         if show_sender {
                                             let sender_col =
                                                 avatar_color(msg.sender_id.unwrap_or(msg.id as i64));
-                                            ui.label(
-                                                RichText::new(&msg.sender_name)
-                                                    .font(font_semibold(12.5))
-                                                    .color(sender_col),
-                                            );
+                                            ui.horizontal(|ui| {
+                                                if is_photo_bubble {
+                                                    ui.add_space(4.0);
+                                                }
+                                                ui.label(
+                                                    RichText::new(&msg.sender_name)
+                                                        .font(font_semibold(12.5))
+                                                        .color(sender_col),
+                                                );
+                                            });
                                             ui.add_space(2.0);
                                         }
 
                                         if let Some(ref fwd) = msg.forwarded_from {
-                                            ui.label(
-                                                RichText::new(format!("Forwarded from {fwd}"))
-                                                    .font(font_medium(11.5))
-                                                    .italics()
-                                                    .color(palette.accent),
-                                            );
+                                            ui.horizontal(|ui| {
+                                                if is_photo_bubble {
+                                                    ui.add_space(4.0);
+                                                }
+                                                ui.label(
+                                                    RichText::new(format!("Forwarded from {fwd}"))
+                                                        .font(font_medium(11.5))
+                                                        .italics()
+                                                        .color(palette.accent),
+                                                );
+                                            });
                                             ui.add_space(2.0);
                                         }
 
@@ -638,6 +735,7 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                                 .corner_radius(CornerRadius::same(6))
                                                 .inner_margin(Margin::symmetric(8, 4))
                                                 .show(ui, |ui| {
+                                                    ui.set_max_width((bubble_inner_w - 16.0).max(60.0));
                                                     ui.horizontal(|ui| {
                                                         let (bar, _) = ui.allocate_exact_size(
                                                             Vec2::new(2.5, 16.0),
@@ -671,7 +769,7 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                         media_resp_for_menu = render_bubble_media(
                                             ui,
                                             msg,
-                                            max_bubble_w - 24.0,
+                                            bubble_inner_w,
                                             is_dl,
                                             show_link_previews,
                                             &app.paths,
@@ -683,18 +781,28 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                         );
 
                                         // Message text / caption
-                                        if !msg.text.trim().is_empty() {
-                                            if !matches!(msg.media, MediaKind::None) {
-                                                ui.add_space(5.0);
+                                        if let Some(galley) = text_galley_opt {
+                                            if has_media {
+                                                ui.add_space(4.0);
                                             }
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&msg.text)
-                                                        .font(font_regular(msg_font_size))
-                                                        .color(text_color),
-                                                )
-                                                .wrap(),
-                                            );
+                                            if is_photo_bubble {
+                                                Frame::NONE
+                                                    .inner_margin(Margin::symmetric(6, 1))
+                                                    .show(ui, |ui| {
+                                                        ui.set_width((bubble_inner_w - 12.0).max(40.0));
+                                                        let (tr, _) = ui.allocate_exact_size(
+                                                            galley.size(),
+                                                            Sense::hover(),
+                                                        );
+                                                        ui.painter().galley(tr.min, galley, text_color);
+                                                    });
+                                            } else {
+                                                let (tr, _) = ui.allocate_exact_size(
+                                                    galley.size(),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().galley(tr.min, galley, text_color);
+                                            }
                                         }
 
                                         // Reactions pills
@@ -741,11 +849,13 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                                             });
                                         }
 
-                                        // Reserve exact compact space for bottom-right timestamp footer.
-                                        ui.allocate_exact_size(
-                                            Vec2::new(min_footer_w, 15.0),
-                                            Sense::hover(),
-                                        );
+                                        // Only reserve a separate footer row when timestamp doesn't fit inline!
+                                        if !inline_footer {
+                                            ui.allocate_exact_size(
+                                                Vec2::new(min_footer_w, 14.0),
+                                                Sense::hover(),
+                                            );
+                                        }
                                     });
                                 });
 
@@ -776,8 +886,10 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                             }
 
                             // Paint bottom-right timestamp + checkmark flush inside bubble bounds.
-                            let footer_y = rect.max.y - 7.0 - meta_galley.size().y;
-                            let text_x = rect.max.x - 11.0 - check_w - meta_galley.size().x;
+                            let right_pad = if is_photo_bubble { 10.0 } else { 11.0 };
+                            let bottom_pad = if is_photo_bubble { 6.0 } else { 6.5 };
+                            let footer_y = rect.max.y - bottom_pad - meta_galley.size().y;
+                            let text_x = rect.max.x - right_pad - check_w - meta_galley.size().x;
                             ui.painter().galley(
                                 Pos2::new(text_x, footer_y),
                                 meta_galley,
@@ -785,7 +897,7 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                             );
                             if msg.outgoing {
                                 let ck_rect = Rect::from_min_size(
-                                    Pos2::new(rect.max.x - 24.0, footer_y),
+                                    Pos2::new(rect.max.x - right_pad - 13.0, footer_y),
                                     Vec2::splat(13.0),
                                 );
                                 Icon::CheckCheck
@@ -1166,6 +1278,21 @@ fn paint_floating_time_pill(
     );
 }
 
+fn compute_photo_display_size(width: u32, height: u32, max_w: f32) -> Vec2 {
+    let w_f = width.max(1) as f32;
+    let h_f = height.max(1) as f32;
+    let aspect = w_f / h_f;
+    let max_display_w = max_w.min(360.0);
+    let max_display_h = 360.0_f32;
+    let mut disp_w = max_display_w.min(w_f);
+    let mut disp_h = disp_w / aspect;
+    if disp_h > max_display_h {
+        disp_h = max_display_h;
+        disp_w = (disp_h * aspect).min(max_display_w);
+    }
+    Vec2::new(disp_w.max(96.0), disp_h.max(72.0))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_bubble_media(
     ui: &mut Ui,
@@ -1193,19 +1320,8 @@ fn render_bubble_media(
                 .filter(|p| p.exists())
                 .or_else(|| disk_fallback.exists().then_some(&disk_fallback));
 
-            // Preserve true photo aspect ratio (Anti-error #7)
-            let w_f = (*width).max(1) as f32;
-            let h_f = (*height).max(1) as f32;
-            let aspect = w_f / h_f;
-            let max_display_w = max_w.min(360.0);
-            let max_display_h = 340.0_f32;
-            let mut disp_w = max_display_w.min(w_f);
-            let mut disp_h = disp_w / aspect;
-            if disp_h > max_display_h {
-                disp_h = max_display_h;
-                disp_w = (disp_h * aspect).min(max_display_w);
-            }
-            let size = Vec2::new(disp_w.max(96.0), disp_h.max(72.0));
+            // Preserve true photo aspect ratio (Anti-error #7) using exact shared sizing helper.
+            let size = compute_photo_display_size(*width, *height, max_w);
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
 
             if let Some(path) = resolved_path {
