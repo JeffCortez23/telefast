@@ -204,7 +204,8 @@ impl TeleFastApp {
         emoji::install(&cc.egui_ctx, paths.clone(), rt_handle);
 
         // Bind egui context to EventSender so Tokio wakes the UI immediately with 0% idle CPU.
-        event_sender.bind_context(cc.egui_ctx.clone());
+        let wake_ctx = cc.egui_ctx.clone();
+        event_sender.bind_waker(move || wake_ctx.request_repaint());
 
         let text_rendering = fastframe_text::detect();
         let desktop_text_scale = fastframe_text::text_scale();

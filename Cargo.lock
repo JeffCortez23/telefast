@@ -4608,13 +4608,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "telefast"
+name = "telefast-core"
 version = "0.2.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "directories",
  "dotenvy",
+ "grammers-client",
+ "grammers-session",
+ "grammers-tl-types",
+ "image",
+ "jiff",
+ "libsql",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "telefast-desktop"
+version = "0.2.1"
+dependencies = [
+ "anyhow",
  "eframe",
  "egui",
  "egui_extras",
@@ -4623,12 +4641,8 @@ dependencies = [
  "fastframe-icons",
  "fastframe-text",
  "fastframe-theme",
- "grammers-client",
- "grammers-session",
- "grammers-tl-types",
  "image",
  "jiff",
- "libsql",
  "open",
  "qrcode",
  "reqwest",
@@ -4636,6 +4650,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "telefast-core",
  "tokio",
  "tracing",
  "tracing-subscriber",

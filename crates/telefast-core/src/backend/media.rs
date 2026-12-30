@@ -8,9 +8,9 @@ use grammers_tl_types as tl;
 use tokio::sync::Semaphore;
 
 use crate::backend::BackendState;
+use crate::ffmpeg;
 use crate::model::{BackendEvent, StickerItem, StickerPack};
 use crate::paths::AppPaths;
-use crate::platform;
 
 /// Downloadable wrapper for peer profile photos with explicit `dc_id` so we never
 /// trigger unnecessary `FILE_MIGRATE` errors and can use Telegram's required 64 KiB chunk size.
@@ -550,7 +550,7 @@ fn save_image_bytes_as_png(bytes: &[u8], dest_png: &Path) -> bool {
 }
 
 async fn convert_with_ffmpeg_to_png(input: &Path, dest_png: &Path) -> bool {
-    let Some(ffmpeg) = platform::find_ffmpeg() else {
+    let Some(ffmpeg_bin) = ffmpeg::find_ffmpeg() else {
         tracing::warn!(
             "ffmpeg not found on PATH; skipping animated/video sticker conversion for {}",
             input.display()
@@ -559,8 +559,8 @@ async fn convert_with_ffmpeg_to_png(input: &Path, dest_png: &Path) -> bool {
     };
 
     let tmp_png = dest_png.with_extension("ff.png");
-    let mut cmd = tokio::process::Command::new(&ffmpeg);
-    platform::configure_tokio_background_command(&mut cmd);
+    let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+    ffmpeg::configure_tokio_background_command(&mut cmd);
     cmd.args(["-y", "-loglevel", "error"]);
     // For VP9/VP8 webm with alpha channel, specify libvpx decoder hints automatically handled by ffmpeg.
     cmd.arg("-i")

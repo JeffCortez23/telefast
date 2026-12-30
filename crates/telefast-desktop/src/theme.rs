@@ -7,7 +7,7 @@ use fastframe_theme::{Base, Catalog, DesktopThemes, Palette, PaletteBase};
 use crate::model::{AccentOverride, ThemeMode};
 
 /// Embedded TeleFast brand SVG rendered crisply with `resvg`.
-pub const LOGO_SVG: &[u8] = include_bytes!("../assets/telefast-logo.svg");
+pub const LOGO_SVG: &[u8] = include_bytes!("../../../assets/telefast-logo.svg");
 
 fastframe_icons::icons! {
     /// Every vector icon used throughout TeleFast.
@@ -16,7 +16,7 @@ fastframe_icons::icons! {
     /// at startup right after `egui_extras::install_image_loaders(&cc.egui_ctx)`.
     pub enum Icon {
         prefix: "telefast-icon-",
-        directory: "../assets/icons/",
+        directory: "../../../assets/icons/",
         ArrowLeft => lucide "arrow-left",
         Check => lucide "check",
         ChevronDown => lucide "chevron-down",

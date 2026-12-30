@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore, mpsc, watch};
 
 use crate::archive::Archive;
 use crate::config::AppConfig;
-use crate::emoji;
+use crate::emoji_sets;
 use crate::model::{
     AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, CallRecord,
     ContactItem, EventSender,
@@ -371,7 +371,8 @@ async fn run_backend(
             BackendCommand::DownloadEmojiSet { set } => {
                 tokio::spawn(async move {
                     if let Err(err) =
-                        emoji::download_emoji_set(set, st.paths.clone(), st.events.clone()).await
+                        emoji_sets::download_emoji_set(set, st.paths.clone(), st.events.clone())
+                            .await
                     {
                         tracing::warn!("Failed to download {} emoji set: {err:#}", set.label());
                         st.events.send(BackendEvent::EmojiSetFailed {
@@ -387,7 +388,7 @@ async fn run_backend(
             }
             BackendCommand::FetchEmojiPreviews => {
                 tokio::spawn(async move {
-                    emoji::download_emoji_previews(st.paths.clone(), st.events.clone()).await;
+                    emoji_sets::download_emoji_previews(st.paths.clone(), st.events.clone()).await;
                 });
             }
             BackendCommand::ClearEmojiSetsCache => {

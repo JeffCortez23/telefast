@@ -4,32 +4,36 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-/// Wake-on-event sender from the Tokio backend to the egui UI thread.
+/// Wake-on-event sender from the Tokio backend to any UI frontend (Desktop `egui` or Mobile Flutter).
 ///
-/// Storing `Arc<OnceLock<egui::Context>>` lets the backend trigger
-/// `ctx.request_repaint()` immediately whenever an event arrives, achieving
-/// reactive updates with 0% idle CPU and zero polling timers.
+/// Storing a UI-agnostic wake callback lets the backend notify the frontend
+/// immediately whenever an event arrives, achieving reactive updates with 0%
+/// idle CPU and zero polling timers, while keeping `telefast-core` free of GUI dependencies.
 #[derive(Clone)]
 pub struct EventSender {
     tx: Sender<BackendEvent>,
-    ctx: Arc<OnceLock<egui::Context>>,
+    waker: Arc<OnceLock<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl EventSender {
     #[must_use]
-    pub fn new(tx: Sender<BackendEvent>, ctx: Arc<OnceLock<egui::Context>>) -> Self {
-        Self { tx, ctx }
+    pub fn new(tx: Sender<BackendEvent>) -> Self {
+        Self {
+            tx,
+            waker: Arc::new(OnceLock::new()),
+        }
     }
 
-    pub fn bind_context(&self, egui_ctx: egui::Context) {
-        let _ = self.ctx.set(egui_ctx);
+    /// Bind a UI wake callback (for example, `move || egui_ctx.request_repaint()`).
+    pub fn bind_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
+        let _ = self.waker.set(Arc::new(waker));
     }
 
     pub fn send(&self, event: BackendEvent) {
         if self.tx.send(event).is_ok()
-            && let Some(ctx) = self.ctx.get()
+            && let Some(wake) = self.waker.get()
         {
-            ctx.request_repaint();
+            wake();
         }
     }
 }

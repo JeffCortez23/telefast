@@ -1,19 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod archive;
-mod backend;
-mod config;
+pub use telefast_core::{archive, backend, config, model, paths};
+
 mod emoji;
 mod image_cache;
-mod model;
-mod paths;
 mod platform;
 mod qr;
 mod theme;
 mod ui;
 mod wallpaper;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use anyhow::Result;
 
@@ -48,8 +45,7 @@ fn main() -> Result<()> {
     let demo = parse_demo_arg();
 
     let (event_tx, event_rx) = std::sync::mpsc::channel();
-    let ctx_lock = Arc::new(OnceLock::new());
-    let event_sender = EventSender::new(event_tx, ctx_lock);
+    let event_sender = EventSender::new(event_tx);
 
     // Always start lightweight Tokio runtime (powers live MTProto + on-demand emoji sets).
     let rt = tokio::runtime::Builder::new_multi_thread()
