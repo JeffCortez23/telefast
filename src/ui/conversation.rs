@@ -12,7 +12,8 @@ use crate::theme::Icon;
 use crate::ui::widgets::{
     AvatarSpec, avatar_color, avatar_widget, date_separator_pill, font_bold, font_medium,
     font_regular, font_semibold, format_bytes, format_date_separator, format_dialog_time,
-    format_time_hm, icon_button, local_day_key, paint_bubble_with_tail, truncate_chars,
+    format_time_hm, icon_button, local_day_key, paint_bubble_with_tail, service_message_pill,
+    truncate_chars,
 };
 use crate::ui::{LightboxImage, TeleFastApp, picker};
 use crate::wallpaper;
@@ -453,13 +454,38 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
                             prev_day = Some(day);
                         }
 
-                        // Grouping logic: same sender within 5 minutes
+                        // Centered service message pill (e.g. join/leave/add/remove/pin/call)
+                        if msg.is_service {
+                            let label = if msg.text.trim().is_empty() {
+                                "Service message"
+                            } else {
+                                msg.text.as_str()
+                            };
+                            let resp = service_message_pill(ui, label, &palette);
+                            attach_message_context_menu(
+                                &resp,
+                                msg,
+                                chat_id,
+                                &quick_reaction,
+                                &mut action_reply,
+                                &mut action_edit,
+                                &mut action_forward,
+                                &mut action_delete,
+                                &mut action_cmd,
+                                &mut action_save_media,
+                            );
+                            continue;
+                        }
+
+                        // Grouping logic: same sender within 5 minutes (never across service messages)
                         let same_as_prev = idx > 0
+                            && !messages[idx - 1].is_service
                             && messages[idx - 1].outgoing == msg.outgoing
                             && messages[idx - 1].sender_id == msg.sender_id
                             && (msg.date - messages[idx - 1].date).abs() < 300
                             && local_day_key(messages[idx - 1].date) == day;
                         let same_as_next = idx + 1 < messages.len()
+                            && !messages[idx + 1].is_service
                             && messages[idx + 1].outgoing == msg.outgoing
                             && messages[idx + 1].sender_id == msg.sender_id
                             && (messages[idx + 1].date - msg.date).abs() < 300
@@ -830,6 +856,8 @@ fn show_messages_stream(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64, canvas
 
     // Floating circular "Jump to latest message" button whenever scrolled up!
     let modal_blocking = app.show_settings
+        || app.show_drawer
+        || app.drawer_modal.is_some()
         || app.lightbox.is_some()
         || app.forwarding_msg.is_some()
         || app.confirm_delete_msg.is_some()

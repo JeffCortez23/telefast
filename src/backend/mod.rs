@@ -21,7 +21,8 @@ use crate::archive::Archive;
 use crate::config::AppConfig;
 use crate::emoji;
 use crate::model::{
-    AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, EventSender,
+    AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, CallRecord,
+    ContactItem, EventSender,
 };
 use crate::paths::AppPaths;
 
@@ -419,6 +420,26 @@ async fn run_backend(
                     messages::send_typing(st, chat_id).await;
                 });
             }
+            BackendCommand::LoadContacts => {
+                tokio::spawn(async move {
+                    load_contacts(st).await;
+                });
+            }
+            BackendCommand::LoadCallHistory => {
+                tokio::spawn(async move {
+                    load_call_history(st).await;
+                });
+            }
+            BackendCommand::CreateGroup { title, user_ids } => {
+                tokio::spawn(async move {
+                    create_group(st, title, user_ids).await;
+                });
+            }
+            BackendCommand::CreateChannel { title, about } => {
+                tokio::spawn(async move {
+                    create_channel(st, title, about).await;
+                });
+            }
             BackendCommand::SaveSettings(settings) => {
                 st.auto_download_limit.store(
                     settings.auto_download_limit.clamp(5, 100),
@@ -483,8 +504,9 @@ pub async fn on_authorized(state: Arc<BackendState>) {
                 avatar_path: avatar_path.exists().then_some(avatar_path),
             };
             let _ = state.archive.save_account(&info).await;
-            // Download self avatar in background.
+            // Cache self peer & download self avatar in background.
             let peer = Peer::User(me);
+            state.peer_objects.write().await.insert(peer_id, peer.clone());
             let st_av = Arc::clone(&state);
             tokio::spawn(async move {
                 media::download_peer_avatar(st_av, peer_id, peer).await;
@@ -567,4 +589,259 @@ async fn terminate_session(state: Arc<BackendState>, hash: i64) {
             state.toast(format!("Could not terminate session: {err}"), true);
         }
     }
+}
+
+async fn load_contacts(state: Arc<BackendState>) {
+    let req = tl::functions::contacts::GetContacts { hash: 0 };
+    match state.client.invoke(&req).await {
+        Ok(tl::enums::contacts::Contacts::Contacts(res)) => {
+            let mut list = Vec::with_capacity(res.users.len());
+            let mut peers_to_cache = Vec::with_capacity(res.users.len());
+            for raw_user in res.users {
+                let tl::enums::User::User(ref u) = raw_user else {
+                    continue;
+                };
+                if u.deleted || u.is_self {
+                    continue;
+                }
+                let title = format!(
+                    "{} {}",
+                    u.first_name.as_deref().unwrap_or(""),
+                    u.last_name.as_deref().unwrap_or("")
+                )
+                .trim()
+                .to_owned();
+                let title = if title.is_empty() {
+                    u.username
+                        .as_deref()
+                        .map(|un| format!("@{un}"))
+                        .unwrap_or_else(|| format!("User {}", u.id))
+                } else {
+                    title
+                };
+                let online = matches!(u.status, Some(tl::enums::UserStatus::Online(_)));
+                let av = state.paths.avatar_path(u.id);
+                let peer_ref = PeerRef {
+                    id: PeerId::user_unchecked(u.id),
+                    auth: PeerAuth::from_hash(u.access_hash.unwrap_or(0)),
+                };
+                let peer = Peer::User(grammers_client::peer::User::from_raw(
+                    &state.client,
+                    raw_user.clone(),
+                ));
+                peers_to_cache.push((u.id, peer_ref, peer));
+                list.push(ContactItem {
+                    peer_id: u.id,
+                    title,
+                    username: u.username.clone(),
+                    phone: u.phone.clone(),
+                    online,
+                    avatar_path: av.exists().then_some(av),
+                });
+            }
+            if !peers_to_cache.is_empty() {
+                let mut refs_guard = state.cached_peers.write().await;
+                let mut objs_guard = state.peer_objects.write().await;
+                for (pid, pref, pobj) in peers_to_cache {
+                    refs_guard.insert(pid, pref);
+                    objs_guard.insert(pid, pobj);
+                }
+            }
+            list.sort_by(|a, b| {
+                b.online
+                    .cmp(&a.online)
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            });
+            state.events.send(BackendEvent::ContactsLoaded(list));
+        }
+        Ok(tl::enums::contacts::Contacts::NotModified) => {}
+        Err(err) => {
+            tracing::warn!("Failed to load contacts: {err}");
+            state.toast(format!("Could not load contacts: {err}"), true);
+        }
+    }
+}
+
+async fn load_call_history(state: Arc<BackendState>) {
+    let req = tl::functions::messages::SearchGlobal {
+        broadcasts_only: false,
+        groups_only: false,
+        users_only: true,
+        folder_id: None,
+        community: None,
+        q: String::new(),
+        filter: tl::enums::MessagesFilter::InputMessagesFilterPhoneCalls(
+            tl::types::InputMessagesFilterPhoneCalls { missed: false },
+        ),
+        min_date: 0,
+        max_date: 0,
+        offset_rate: 0,
+        offset_peer: tl::enums::InputPeer::Empty,
+        offset_id: 0,
+        limit: 40,
+    };
+    match state.client.invoke(&req).await {
+        Ok(res) => {
+            let (raw_msgs, raw_users, _raw_chats) = match res {
+                tl::enums::messages::Messages::Messages(m) => (m.messages, m.users, m.chats),
+                tl::enums::messages::Messages::Slice(m) => (m.messages, m.users, m.chats),
+                tl::enums::messages::Messages::ChannelMessages(m) => (m.messages, m.users, m.chats),
+                tl::enums::messages::Messages::NotModified(_) => (Vec::new(), Vec::new(), Vec::new()),
+            };
+            let mut user_names = HashMap::new();
+            for u in raw_users {
+                if let tl::enums::User::User(u) = u {
+                    let full = format!(
+                        "{} {}",
+                        u.first_name.as_deref().unwrap_or(""),
+                        u.last_name.as_deref().unwrap_or("")
+                    )
+                    .trim()
+                    .to_owned();
+                    let label = if !full.is_empty() {
+                        full
+                    } else if let Some(un) = u.username {
+                        format!("@{un}")
+                    } else {
+                        format!("User {}", u.id)
+                    };
+                    user_names.insert(u.id, label);
+                }
+            }
+            let cached_names = messages::collect_cached_peer_names(&state).await;
+            let mut records = Vec::new();
+            for raw in raw_msgs {
+                let tl::enums::Message::Service(svc) = raw else {
+                    continue;
+                };
+                let tl::enums::MessageAction::PhoneCall(call) = svc.action else {
+                    continue;
+                };
+                let peer_id = PeerId::from(svc.peer_id).bot_api_dialog_id_unchecked();
+                let peer_title = user_names
+                    .get(&peer_id)
+                    .or_else(|| cached_names.get(&peer_id))
+                    .cloned()
+                    .unwrap_or_else(|| format!("Chat {peer_id}"));
+                let missed = matches!(
+                    call.reason,
+                    Some(
+                        tl::enums::PhoneCallDiscardReason::Missed
+                            | tl::enums::PhoneCallDiscardReason::Busy
+                    )
+                );
+                records.push(CallRecord {
+                    msg_id: svc.id,
+                    peer_id,
+                    peer_title,
+                    outgoing: svc.out,
+                    video: call.video,
+                    missed,
+                    duration_secs: call.duration,
+                    date: i64::from(svc.date),
+                });
+            }
+            state.events.send(BackendEvent::CallHistoryLoaded(records));
+        }
+        Err(err) => {
+            tracing::warn!("Failed to load call history: {err}");
+            state.toast(format!("Could not load calls: {err}"), true);
+            state
+                .events
+                .send(BackendEvent::CallHistoryLoaded(Vec::new()));
+        }
+    }
+}
+
+async fn create_group(state: Arc<BackendState>, title: String, user_ids: Vec<i64>) {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        state.toast("Enter a group name", true);
+        return;
+    }
+    let mut users = Vec::new();
+    for uid in user_ids {
+        if let Some(pref) = state.resolve_peer_ref(uid).await {
+            users.push(tl::enums::InputUser::User(tl::types::InputUser {
+                user_id: pref.id.bare_id_unchecked(),
+                access_hash: pref.auth.hash(),
+            }));
+        }
+    }
+    let req = tl::functions::messages::CreateChat {
+        users,
+        title: trimmed.to_owned(),
+        ttl_period: None,
+    };
+    match state.client.invoke(&req).await {
+        Ok(tl::enums::messages::InvitedUsers::Users(invited)) => {
+            let created_id = extract_created_chat_id(&invited.updates);
+            state.toast(format!("Group «{trimmed}» created"), false);
+            dialogs::spawn_load_dialogs(Arc::clone(&state));
+            if let Some(chat_id) = created_id {
+                state.events.send(BackendEvent::ChatCreated {
+                    chat_id,
+                    title: trimmed.to_owned(),
+                });
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Could not create group: {err}"), true);
+        }
+    }
+}
+
+async fn create_channel(state: Arc<BackendState>, title: String, about: String) {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        state.toast("Enter a channel name", true);
+        return;
+    }
+    let req = tl::functions::channels::CreateChannel {
+        broadcast: true,
+        megagroup: false,
+        for_import: false,
+        forum: false,
+        title: trimmed.to_owned(),
+        about: about.trim().to_owned(),
+        geo_point: None,
+        address: None,
+        ttl_period: None,
+    };
+    match state.client.invoke(&req).await {
+        Ok(updates) => {
+            let created_id = extract_created_chat_id(&updates);
+            state.toast(format!("Channel «{trimmed}» created"), false);
+            dialogs::spawn_load_dialogs(Arc::clone(&state));
+            if let Some(chat_id) = created_id {
+                state.events.send(BackendEvent::ChatCreated {
+                    chat_id,
+                    title: trimmed.to_owned(),
+                });
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Could not create channel: {err}"), true);
+        }
+    }
+}
+
+fn extract_created_chat_id(updates: &tl::enums::Updates) -> Option<i64> {
+    let chats = match updates {
+        tl::enums::Updates::Updates(u) => &u.chats,
+        tl::enums::Updates::Combined(u) => &u.chats,
+        _ => return None,
+    };
+    for chat in chats {
+        match chat {
+            tl::enums::Chat::Chat(c) => {
+                return PeerId::chat(c.id).map(|p| p.bot_api_dialog_id_unchecked());
+            }
+            tl::enums::Chat::Channel(c) => {
+                return PeerId::channel(c.id).map(|p| p.bot_api_dialog_id_unchecked());
+            }
+            _ => {}
+        }
+    }
+    None
 }

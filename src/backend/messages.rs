@@ -181,12 +181,53 @@ async fn fetch_messages_page(
         iter = iter.offset_id(offset_id);
     }
 
+    let mut fetched_msgs: Vec<Message> = Vec::new();
     let mut media_entries = Vec::new();
     while let Some(msg) = iter.next().await? {
         if let Some(m) = msg.media() {
             media_entries.push(((chat_id, msg.id()), m));
         }
-        raw_messages.push(convert_message(&msg, chat_id, None, &state.paths));
+        fetched_msgs.push(msg);
+    }
+
+    // Build peer-ID -> display-name map for resolving service message targets
+    // (e.g. `ChatAddUser { users }` / `ChatDeleteUser { user_id }`).
+    let mut names = collect_cached_peer_names(state).await;
+    for msg in &fetched_msgs {
+        if let Some(sender) = msg.sender()
+            && let Some(label) = peer_display_name(sender)
+        {
+            if let Some(bare) = sender.id().bare_id() {
+                names.insert(bare, label.clone());
+            }
+            if let Some(bot_id) = sender.id().bot_api_dialog_id() {
+                names.insert(bot_id, label);
+            }
+        }
+    }
+
+    // Resolve any target user IDs referenced in service actions that aren't in `names` yet.
+    let mut missing_uids: Vec<i64> = Vec::new();
+    for msg in &fetched_msgs {
+        if let Some(action) = msg.action() {
+            collect_action_user_ids(action, &mut missing_uids);
+        }
+    }
+    missing_uids.retain(|uid| !names.contains_key(uid));
+    missing_uids.sort_unstable();
+    missing_uids.dedup();
+    if !missing_uids.is_empty() {
+        resolve_missing_user_names(state, &missing_uids, &mut names).await;
+    }
+
+    for msg in &fetched_msgs {
+        raw_messages.push(convert_message_with_names(
+            msg,
+            chat_id,
+            None,
+            &names,
+            &state.paths,
+        ));
     }
 
     // Do not stop pagination just because Telegram filtered out 1-2 empty/service messages:
@@ -324,26 +365,58 @@ pub fn convert_message(
     topic_override: Option<i32>,
     paths: &AppPaths,
 ) -> ChatMessage {
+    convert_message_with_names(msg, chat_id, topic_override, &HashMap::new(), paths)
+}
+
+/// Convert a high-level `Message` with an optional peer-name lookup table so service
+/// actions (`ChatAddUser`, `ChatDeleteUser`, etc.) resolve real display names.
+pub fn convert_message_with_names(
+    msg: &Message,
+    chat_id: i64,
+    topic_override: Option<i32>,
+    names: &HashMap<i64, String>,
+    paths: &AppPaths,
+) -> ChatMessage {
+    let sender_bare_id = msg.sender_id().and_then(|id| id.bare_id());
+    let sender_bot_id = msg.sender_id().and_then(|id| id.bot_api_dialog_id());
     let sender_name = msg
         .sender()
-        .and_then(|p| match p {
-            grammers_client::peer::Peer::User(u) => {
-                let full = u.full_name();
-                if full.trim().is_empty() {
-                    u.username().map(|un| format!("@{un}"))
-                } else {
-                    Some(full)
-                }
-            }
-            other => other.name().map(str::to_owned),
-        })
+        .and_then(peer_display_name)
+        .or_else(|| sender_bare_id.and_then(|id| names.get(&id).cloned()))
+        .or_else(|| sender_bot_id.and_then(|id| names.get(&id).cloned()))
         .unwrap_or_else(|| {
             if msg.outgoing() {
                 "You".to_owned()
             } else {
-                "User".to_owned()
+                names
+                    .get(&chat_id)
+                    .cloned()
+                    .unwrap_or_else(|| "User".to_owned())
             }
         });
+
+    if let Some(action) = msg.action() {
+        let text = format_service_action(action, &sender_name, sender_bare_id, names);
+        return ChatMessage {
+            id: msg.id(),
+            chat_id,
+            topic_id: topic_override,
+            sender_id: sender_bot_id,
+            sender_name,
+            outgoing: msg.outgoing(),
+            is_service: true,
+            text,
+            date: msg.date().as_second(),
+            edited: false,
+            pinned: false,
+            reply_to_id: msg.reply_to_message_id(),
+            reply_preview: None,
+            forwarded_from: None,
+            media: MediaKind::None,
+            reactions: Vec::new(),
+            views: None,
+        };
+    }
 
     let topic_id = topic_override.or_else(|| {
         msg.reply_header().and_then(|rh| {
@@ -372,9 +445,10 @@ pub fn convert_message(
         id: msg.id(),
         chat_id,
         topic_id,
-        sender_id: msg.sender_id().and_then(|id| id.bot_api_dialog_id()),
+        sender_id: sender_bot_id,
         sender_name,
         outgoing: msg.outgoing(),
+        is_service: false,
         text: msg.text().to_owned(),
         date: msg.date().as_second(),
         edited: msg.edit_date().is_some(),
@@ -388,6 +462,235 @@ pub fn convert_message(
     }
 }
 
+/// Extract display name for any `grammers_client::peer::Peer`.
+pub fn peer_display_name(peer: &grammers_client::peer::Peer) -> Option<String> {
+    match peer {
+        grammers_client::peer::Peer::User(u) => {
+            let full = u.full_name();
+            if full.trim().is_empty() {
+                u.username().map(|un| format!("@{un}"))
+            } else {
+                Some(full)
+            }
+        }
+        other => other.name().map(str::to_owned),
+    }
+}
+
+/// Snapshot cached peer display names keyed by both bare ID and Bot API dialog ID.
+pub async fn collect_cached_peer_names(state: &BackendState) -> HashMap<i64, String> {
+    let guard = state.peer_objects.read().await;
+    let mut names = HashMap::with_capacity(guard.len() * 2);
+    for (&bot_id, peer) in guard.iter() {
+        if let Some(label) = peer_display_name(peer) {
+            names.insert(bot_id, label.clone());
+            if let Some(bare) = peer.id().bare_id() {
+                names.insert(bare, label);
+            }
+        }
+    }
+    names
+}
+
+fn collect_action_user_ids(action: &tl::enums::MessageAction, out: &mut Vec<i64>) {
+    match action {
+        tl::enums::MessageAction::ChatAddUser(a) => out.extend(a.users.iter().copied()),
+        tl::enums::MessageAction::ChatDeleteUser(a) => out.push(a.user_id),
+        tl::enums::MessageAction::InviteToGroupCall(a) => out.extend(a.users.iter().copied()),
+        tl::enums::MessageAction::ChatCreate(a) => out.extend(a.users.iter().copied()),
+        _ => {}
+    }
+}
+
+async fn resolve_missing_user_names(
+    state: &BackendState,
+    uids: &[i64],
+    names: &mut HashMap<i64, String>,
+) {
+    let mut input_users = Vec::new();
+    for &uid in uids.iter().take(25) {
+        if let Some(pr) = state.resolve_peer_ref(uid).await {
+            input_users.push(tl::enums::InputUser::User(tl::types::InputUser {
+                user_id: uid,
+                access_hash: pr.auth.hash(),
+            }));
+        }
+    }
+    if input_users.is_empty() {
+        return;
+    }
+    let req = tl::functions::users::GetUsers { id: input_users };
+    if let Ok(users) = state.client.invoke(&req).await {
+        for u in users {
+            if let tl::enums::User::User(user) = u {
+                let full = format!(
+                    "{} {}",
+                    user.first_name.as_deref().unwrap_or(""),
+                    user.last_name.as_deref().unwrap_or("")
+                )
+                .trim()
+                .to_owned();
+                let label = if !full.is_empty() {
+                    full
+                } else if let Some(un) = user.username {
+                    format!("@{un}")
+                } else {
+                    continue;
+                };
+                names.insert(user.id, label);
+            }
+        }
+    }
+}
+
+/// Format any Telegram `MessageAction` (`ChatAddUser`, `ChatDeleteUser`, `ChatJoinedByLink`,
+/// `ContactSignUp`, `PinMessage`, `PhoneCall`, etc.) into readable Telegram Desktop text.
+#[must_use]
+pub fn format_service_action(
+    action: &tl::enums::MessageAction,
+    actor_name: &str,
+    actor_id: Option<i64>,
+    names: &HashMap<i64, String>,
+) -> String {
+    let resolve_user = |uid: i64| -> String {
+        names
+            .get(&uid)
+            .cloned()
+            .unwrap_or_else(|| format!("User {uid}"))
+    };
+    let resolve_users = |uids: &[i64]| -> String {
+        let list: Vec<String> = uids.iter().map(|&id| resolve_user(id)).collect();
+        if list.is_empty() {
+            "a member".to_owned()
+        } else {
+            list.join(", ")
+        }
+    };
+
+    match action {
+        tl::enums::MessageAction::ChatCreate(a) => {
+            format!("{actor_name} created the group «{}»", a.title)
+        }
+        tl::enums::MessageAction::ChannelCreate(a) => {
+            format!("Channel «{}» created", a.title)
+        }
+        tl::enums::MessageAction::ChatEditTitle(a) => {
+            format!("{actor_name} changed the group name to «{}»", a.title)
+        }
+        tl::enums::MessageAction::ChatEditPhoto(_) => {
+            format!("{actor_name} updated the group photo")
+        }
+        tl::enums::MessageAction::ChatDeletePhoto => {
+            format!("{actor_name} removed the group photo")
+        }
+        tl::enums::MessageAction::ChatAddUser(a) => {
+            if a.users.len() == 1 && actor_id == Some(a.users[0]) {
+                format!("{actor_name} joined the group")
+            } else {
+                format!("{actor_name} added {}", resolve_users(&a.users))
+            }
+        }
+        tl::enums::MessageAction::ChatDeleteUser(a) => {
+            if actor_id == Some(a.user_id) {
+                format!("{actor_name} left the group")
+            } else {
+                format!("{actor_name} removed {}", resolve_user(a.user_id))
+            }
+        }
+        tl::enums::MessageAction::ChatJoinedByLink(_) => {
+            format!("{actor_name} joined the group via invite link")
+        }
+        tl::enums::MessageAction::ChatJoinedByRequest => {
+            format!("{actor_name} joined the group")
+        }
+        tl::enums::MessageAction::ContactSignUp => {
+            format!("{actor_name} joined Telegram")
+        }
+        tl::enums::MessageAction::PinMessage => {
+            format!("{actor_name} pinned a message")
+        }
+        tl::enums::MessageAction::HistoryClear => "History was cleared".to_owned(),
+        tl::enums::MessageAction::ChatMigrateTo(_)
+        | tl::enums::MessageAction::ChannelMigrateFrom(_) => {
+            "Group upgraded to supergroup".to_owned()
+        }
+        tl::enums::MessageAction::PhoneCall(c) => {
+            let kind = if c.video { "📹 Video call" } else { "📞 Voice call" };
+            if let Some(dur) = c.duration
+                && dur > 0
+            {
+                let mins = dur / 60;
+                let secs = dur % 60;
+                if mins > 0 {
+                    format!("{kind} ({mins}m {secs:02}s)")
+                } else {
+                    format!("{kind} ({secs}s)")
+                }
+            } else {
+                match c.reason {
+                    Some(tl::enums::PhoneCallDiscardReason::Missed) => {
+                        format!("{kind} — Missed")
+                    }
+                    Some(tl::enums::PhoneCallDiscardReason::Busy) => {
+                        format!("{kind} — Declined")
+                    }
+                    _ => kind.to_owned(),
+                }
+            }
+        }
+        tl::enums::MessageAction::GroupCall(gc) => {
+            if let Some(dur) = gc.duration {
+                format!("🎙️ Voice chat ended ({}m)", (dur / 60).max(1))
+            } else {
+                format!("{actor_name} started a voice chat")
+            }
+        }
+        tl::enums::MessageAction::InviteToGroupCall(inv) => {
+            format!(
+                "{actor_name} invited {} to the voice chat",
+                resolve_users(&inv.users)
+            )
+        }
+        tl::enums::MessageAction::TopicCreate(t) => {
+            format!("{actor_name} created topic «{}»", t.title)
+        }
+        tl::enums::MessageAction::TopicEdit(t) => {
+            if let Some(ref title) = t.title {
+                format!("{actor_name} renamed topic to «{title}»")
+            } else if t.closed == Some(true) {
+                format!("{actor_name} closed this topic")
+            } else if t.closed == Some(false) {
+                format!("{actor_name} reopened this topic")
+            } else {
+                format!("{actor_name} edited this topic")
+            }
+        }
+        tl::enums::MessageAction::ScreenshotTaken => {
+            format!("{actor_name} took a screenshot")
+        }
+        tl::enums::MessageAction::SetMessagesTtl(ttl) => {
+            if ttl.period <= 0 {
+                format!("{actor_name} disabled auto-delete timer")
+            } else if ttl.period >= 86400 {
+                format!("{actor_name} set auto-delete to {} day(s)", ttl.period / 86400)
+            } else {
+                format!("{actor_name} set auto-delete timer")
+            }
+        }
+        tl::enums::MessageAction::SetChatTheme(_) => {
+            format!("{actor_name} changed the chat theme")
+        }
+        tl::enums::MessageAction::SetChatWallPaper(_) => {
+            format!("{actor_name} changed the chat wallpaper")
+        }
+        tl::enums::MessageAction::BoostApply(b) => {
+            format!("{actor_name} boosted the group ({}x)", b.boosts)
+        }
+        tl::enums::MessageAction::CustomAction(c) => c.message.clone(),
+        _ => "Service message".to_owned(),
+    }
+}
+
 fn convert_raw_tl_message(
     raw: &tl::enums::Message,
     chat_id: i64,
@@ -395,6 +698,45 @@ fn convert_raw_tl_message(
     names: &HashMap<i64, String>,
     paths: &AppPaths,
 ) -> Option<(ChatMessage, Option<Media>)> {
+    if let tl::enums::Message::Service(svc) = raw {
+        let actor_bare = svc.from_id.as_ref().map(|p| match p {
+            tl::enums::Peer::User(u) => u.user_id,
+            tl::enums::Peer::Chat(c) => c.chat_id,
+            tl::enums::Peer::Channel(ch) => ch.channel_id,
+        });
+        let actor_name = actor_bare
+            .and_then(|id| names.get(&id).cloned())
+            .unwrap_or_else(|| {
+                if svc.out {
+                    "You".to_owned()
+                } else {
+                    "Member".to_owned()
+                }
+            });
+        let text = format_service_action(&svc.action, &actor_name, actor_bare, names);
+        return Some((
+            ChatMessage {
+                id: svc.id,
+                chat_id,
+                topic_id,
+                sender_id: actor_bare,
+                sender_name: actor_name,
+                outgoing: svc.out,
+                is_service: true,
+                text,
+                date: i64::from(svc.date),
+                edited: false,
+                pinned: false,
+                reply_to_id: None,
+                reply_preview: None,
+                forwarded_from: None,
+                media: MediaKind::None,
+                reactions: Vec::new(),
+                views: None,
+            },
+            None,
+        ));
+    }
     let tl::enums::Message::Message(m) = raw else {
         return None;
     };
@@ -432,6 +774,7 @@ fn convert_raw_tl_message(
             sender_id: sender_bare_id,
             sender_name,
             outgoing: m.out,
+            is_service: false,
             text: m.message.clone(),
             date: i64::from(m.date),
             edited: m.edit_date.is_some(),
@@ -1058,4 +1401,61 @@ fn extract_first_url(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_group_join_leave_add_and_signup_service_actions() {
+        let mut names = HashMap::new();
+        names.insert(1086474473, "Jeff Cortez".to_owned());
+        names.insert(1554017675, "MiReina 💕".to_owned());
+
+        let left = tl::enums::MessageAction::ChatDeleteUser(tl::types::MessageActionChatDeleteUser {
+            user_id: 1554017675,
+        });
+        assert_eq!(
+            format_service_action(&left, "MiReina 💕", Some(1554017675), &names),
+            "MiReina 💕 left the group"
+        );
+
+        let removed = tl::enums::MessageAction::ChatDeleteUser(
+            tl::types::MessageActionChatDeleteUser {
+                user_id: 1554017675,
+            },
+        );
+        assert_eq!(
+            format_service_action(&removed, "Jeff Cortez", Some(1086474473), &names),
+            "Jeff Cortez removed MiReina 💕"
+        );
+
+        let added = tl::enums::MessageAction::ChatAddUser(tl::types::MessageActionChatAddUser {
+            users: vec![1554017675],
+        });
+        assert_eq!(
+            format_service_action(&added, "Jeff Cortez", Some(1086474473), &names),
+            "Jeff Cortez added MiReina 💕"
+        );
+
+        let joined_self =
+            tl::enums::MessageAction::ChatAddUser(tl::types::MessageActionChatAddUser {
+                users: vec![1554017675],
+            });
+        assert_eq!(
+            format_service_action(&joined_self, "MiReina 💕", Some(1554017675), &names),
+            "MiReina 💕 joined the group"
+        );
+
+        assert_eq!(
+            format_service_action(
+                &tl::enums::MessageAction::ContactSignUp,
+                "Brisa G12",
+                Some(9089990943),
+                &names
+            ),
+            "Brisa G12 joined Telegram"
+        );
+    }
 }

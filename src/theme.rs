@@ -21,6 +21,7 @@ fastframe_icons::icons! {
         Check => lucide "check",
         ChevronDown => lucide "chevron-down",
         ChevronRight => lucide "chevron-right",
+        ChevronUp => lucide "chevron-up",
         CircleAlert => lucide "circle-alert",
         CircleCheck => lucide "circle-check",
         CircleX => lucide "circle-x",
@@ -68,6 +69,8 @@ fastframe_icons::icons! {
         Megaphone => "megaphone",
         Bookmark => "bookmark",
         File => "file",
+        Phone => "phone",
+        UserCircle => "user-circle",
     }
 }
 

@@ -209,6 +209,28 @@ pub struct ActiveSessionInfo {
     pub current: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactItem {
+    pub peer_id: i64,
+    pub title: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+    pub online: bool,
+    pub avatar_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallRecord {
+    pub msg_id: i32,
+    pub peer_id: i64,
+    pub peer_title: String,
+    pub outgoing: bool,
+    pub video: bool,
+    pub missed: bool,
+    pub duration_secs: Option<i32>,
+    pub date: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserSettings {
@@ -459,6 +481,8 @@ pub struct ChatMessage {
     pub sender_id: Option<i64>,
     pub sender_name: String,
     pub outgoing: bool,
+    #[serde(default)]
+    pub is_service: bool,
     pub text: String,
     pub date: i64,
     pub edited: bool,
@@ -639,6 +663,16 @@ pub enum BackendCommand {
     SendTyping {
         chat_id: i64,
     },
+    LoadContacts,
+    LoadCallHistory,
+    CreateGroup {
+        title: String,
+        user_ids: Vec<i64>,
+    },
+    CreateChannel {
+        title: String,
+        about: String,
+    },
     SaveSettings(UserSettings),
     ClearMediaCache,
     SignOut,
@@ -737,6 +771,12 @@ pub enum BackendEvent {
     ActiveSessionsLoaded(Vec<ActiveSessionInfo>),
     SessionTerminated {
         hash: i64,
+    },
+    ContactsLoaded(Vec<ContactItem>),
+    CallHistoryLoaded(Vec<CallRecord>),
+    ChatCreated {
+        chat_id: i64,
+        title: String,
     },
     FilePickedForSend {
         chat_id: i64,

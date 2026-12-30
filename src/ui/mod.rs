@@ -21,9 +21,10 @@ use crate::backend::dialogs::sort_dialogs;
 use crate::emoji;
 use crate::image_cache::ImageCache;
 use crate::model::{
-    AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, ChatFolder,
-    ChatMessage, DialogSummary, EmojiSet, EventSender, FontChoice, ForumTopic, MediaKind,
-    PeerKindTag, ReactionItem, SharedLink, StickerItem, StickerPack, ThemeMode, UserSettings,
+    AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, CallRecord,
+    ChatFolder, ChatMessage, ContactItem, DialogSummary, EmojiSet, EventSender, FontChoice,
+    ForumTopic, MediaKind, PeerKindTag, ReactionItem, SharedLink, StickerItem, StickerPack,
+    ThemeMode, UserSettings,
 };
 use crate::paths::AppPaths;
 use crate::platform;
@@ -80,6 +81,14 @@ pub enum SettingsTab {
     Storage,
     Shortcuts,
     Account,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawerModal {
+    NewGroup,
+    NewChannel,
+    Contacts,
+    Calls,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +152,16 @@ pub struct TeleFastApp {
     pub emoji_category: usize,
     pub sticker_section: StickerSection,
     pub show_drawer: bool,
+    pub drawer_account_expanded: bool,
+    pub drawer_modal: Option<DrawerModal>,
+    pub contacts: Vec<ContactItem>,
+    pub contacts_loading: bool,
+    pub call_history: Vec<CallRecord>,
+    pub calls_loading: bool,
+    pub new_chat_title: String,
+    pub new_chat_about: String,
+    pub new_group_members: HashSet<i64>,
+    pub modal_search: String,
     pub show_info_panel: bool,
     pub show_settings: bool,
     pub settings_tab: SettingsTab,
@@ -259,6 +278,16 @@ impl TeleFastApp {
             emoji_category: 0,
             sticker_section: StickerSection::Favorites,
             show_drawer: false,
+            drawer_account_expanded: false,
+            drawer_modal: None,
+            contacts: Vec::new(),
+            contacts_loading: false,
+            call_history: Vec::new(),
+            calls_loading: false,
+            new_chat_title: String::new(),
+            new_chat_about: String::new(),
+            new_group_members: HashSet::new(),
+            modal_search: String::new(),
             show_info_panel: false,
             show_settings: false,
             settings_tab: SettingsTab::Appearance,
@@ -819,6 +848,35 @@ impl TeleFastApp {
                 BackendEvent::SessionTerminated { hash } => {
                     self.active_sessions.retain(|s| s.hash != hash);
                 }
+                BackendEvent::ContactsLoaded(contacts) => {
+                    self.contacts_loading = false;
+                    self.contacts = contacts;
+                }
+                BackendEvent::CallHistoryLoaded(calls) => {
+                    self.calls_loading = false;
+                    self.call_history = calls;
+                }
+                BackendEvent::ChatCreated { chat_id, title } => {
+                    self.drawer_modal = None;
+                    self.new_chat_title.clear();
+                    self.new_chat_about.clear();
+                    self.new_group_members.clear();
+                    if !self.dialogs.iter().any(|d| d.peer_id == chat_id) {
+                        self.dialogs.push(DialogSummary {
+                            peer_id: chat_id,
+                            peer_kind: if chat_id <= -1_000_000_000_000 {
+                                PeerKindTag::Channel
+                            } else {
+                                PeerKindTag::Group
+                            },
+                            title,
+                            last_message_date: jiff::Timestamp::now().as_second(),
+                            ..Default::default()
+                        });
+                        sort_dialogs(&mut self.dialogs);
+                    }
+                    self.open_chat(chat_id, None);
+                }
                 BackendEvent::FilePickedForSend {
                     chat_id,
                     topic_id,
@@ -887,6 +945,8 @@ impl TeleFastApp {
                     self.picker_open = false;
                 } else if self.show_settings {
                     self.show_settings = false;
+                } else if self.drawer_modal.is_some() {
+                    self.drawer_modal = None;
                 } else if self.show_drawer {
                     self.show_drawer = false;
                 } else if self.in_chat_search_open {
@@ -1180,6 +1240,7 @@ impl eframe::App for TeleFastApp {
                 rail::show_rail(self, ui);
                 chats::show_chats_panel(self, ui);
                 conversation::show_conversation_area(self, ui);
+                rail::show_drawer_and_modals(self, ui);
                 settings::show_settings_modal(self, ui);
             }
             _ => {

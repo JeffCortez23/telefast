@@ -212,15 +212,27 @@ async fn fetch_archived_dialogs(
             .flatten()
             .unwrap_or_else(|| peer.id().to_ambient_ref());
         let last_msg = raw_messages.iter().find(|m| m.id() == d.top_message);
+        let mut summary = build_summary_from_peer(&peer, peer_ref, &state.paths);
         let (last_text, last_date) = match last_msg {
             Some(tl::enums::Message::Message(m)) => (
                 summarize_raw_message_text(&m.message, m.media.as_ref()),
                 i64::from(m.date),
             ),
-            Some(tl::enums::Message::Service(m)) => ("Service message".to_owned(), i64::from(m.date)),
+            Some(tl::enums::Message::Service(m)) => (
+                messages::format_service_action(
+                    &m.action,
+                    &summary.title,
+                    m.from_id.as_ref().map(|p| match p {
+                        tl::enums::Peer::User(u) => u.user_id,
+                        tl::enums::Peer::Chat(c) => c.chat_id,
+                        tl::enums::Peer::Channel(ch) => ch.channel_id,
+                    }),
+                    &std::collections::HashMap::new(),
+                ),
+                i64::from(m.date),
+            ),
             _ => (String::new(), 0),
         };
-        let mut summary = build_summary_from_peer(&peer, peer_ref, &state.paths);
         summary.archived = true;
         summary.pinned = d.pinned;
         summary.unread_count = d.unread_count;
@@ -254,7 +266,7 @@ fn convert_dialog(
     if let Some(msg) = &dialog.last_message {
         summary.last_message_id = msg.id();
         summary.last_message_date = msg.date().as_second();
-        summary.last_message_text = summarize_message(msg);
+        summary.last_message_text = summarize_message(msg, &summary.title);
     }
 
     (summary, peer_ref, peer)
@@ -374,7 +386,20 @@ fn is_notify_muted(settings: &tl::enums::PeerNotifySettings) -> bool {
     false
 }
 
-fn summarize_message(msg: &grammers_client::message::Message) -> String {
+fn summarize_message(msg: &grammers_client::message::Message, dialog_title: &str) -> String {
+    if let Some(action) = msg.action() {
+        let actor_id = msg.sender_id().and_then(|id| id.bare_id());
+        let actor_name = msg
+            .sender()
+            .and_then(messages::peer_display_name)
+            .unwrap_or_else(|| dialog_title.to_owned());
+        return messages::format_service_action(
+            action,
+            &actor_name,
+            actor_id,
+            &std::collections::HashMap::new(),
+        );
+    }
     let text = msg.text().trim();
     if !text.is_empty() {
         return text.replace('\n', " ");

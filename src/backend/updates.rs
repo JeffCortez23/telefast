@@ -127,7 +127,12 @@ async fn handle_new_message(state: &Arc<BackendState>, msg: grammers_client::upd
     if let Some(m) = msg.media() {
         state.media_index.write().await.insert((chat_id, msg.id()), m);
     }
-    let mut cm = messages::convert_message(&msg, chat_id, None, &state.paths);
+    let names = if msg.action().is_some() {
+        messages::collect_cached_peer_names(state).await
+    } else {
+        std::collections::HashMap::new()
+    };
+    let mut cm = messages::convert_message_with_names(&msg, chat_id, None, &names, &state.paths);
 
     // Enrich sender name for shortened DM updates (`UpdateShortMessage`) where Telegram omits user objects.
     if !cm.outgoing

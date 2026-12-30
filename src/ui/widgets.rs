@@ -142,6 +142,51 @@ pub fn date_separator_pill(ui: &mut Ui, label: &str, palette: &TeleFastPalette) 
     ui.painter().galley(text_pos, galley, text_color);
 }
 
+/// Draw a compact, centered service message pill (e.g. `"MiReina 💕 left the group"`,
+/// `"Jeff added MiReina 💕"`, `"Brisa joined Telegram"`) matching Telegram Desktop.
+pub fn service_message_pill(ui: &mut Ui, label: &str, palette: &TeleFastPalette) -> Response {
+    let font = Weight::Medium.font_id(12.0);
+    let text_color = if palette.dark {
+        Color32::from_rgba_unmultiplied(238, 242, 248, 232)
+    } else {
+        Color32::from_rgba_unmultiplied(30, 36, 46, 232)
+    };
+    let avail_w = ui.available_width();
+    let max_text_w = (avail_w - 56.0).clamp(160.0, 440.0);
+    let galley = ui
+        .painter()
+        .layout(label.to_owned(), font, text_color, max_text_w);
+
+    let pill_w = galley.size().x + 24.0;
+    let pill_h = (galley.size().y + 10.0).max(24.0);
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, pill_h + 8.0), Sense::hover());
+
+    let pill_rect = Rect::from_center_size(row_rect.center(), Vec2::new(pill_w, pill_h));
+    let pill_resp = ui.interact(
+        pill_rect,
+        ui.make_persistent_id(("service_pill", label, row_rect.min.y.to_bits())),
+        Sense::hover(),
+    );
+    let bg = if palette.dark {
+        Color32::from_rgba_unmultiplied(24, 28, 36, 215)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 225)
+    };
+    ui.painter().rect(
+        pill_rect,
+        CornerRadius::same(12),
+        bg,
+        Stroke::new(1.0, palette.outline.gamma_multiply(0.65)),
+        StrokeKind::Inside,
+    );
+    let text_pos = Pos2::new(
+        pill_rect.center().x - galley.size().x * 0.5,
+        pill_rect.center().y - galley.size().y * 0.5,
+    );
+    ui.painter().galley(text_pos, galley, text_color);
+    pill_resp
+}
+
 /// Descriptor for [`avatar_widget`].
 pub struct AvatarSpec<'a> {
     pub peer_id: i64,
