@@ -2,17 +2,17 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
-/// Refined Telegram iOS 26 Liquid Glass surface matching official Dark & Light
-/// mockups: crystal-clean translucent fill (never muddy/grey in Light mode),
-/// soft optical Gaussian blur, whisper-thin Fresnel specular rim, and gentle
-/// ambient elevation.
+/// Clean, crisp frosted Liquid Glass surface matching modern Telegram Android/iOS:
+/// - Pure bright frosted white in Light mode (never muddy/grey)
+/// - Deep sleek smoked glass in Dark mode
+/// - Subtle hairline rim + soft natural elevation shadow
 class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({
     super.key,
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(28)),
     this.padding,
-    this.blurSigma = 28,
+    this.blurSigma = 24,
     this.tintColor,
     this.enabled = true,
     this.elevated = true,
@@ -34,10 +34,11 @@ class LiquidGlassSurface extends StatelessWidget {
       return Container(
         padding: padding,
         decoration: BoxDecoration(
-          color: tintColor ?? Theme.of(context).colorScheme.surface,
+          color: tintColor ??
+              (isDark ? const Color(0xFF1C1E24) : Colors.white),
           borderRadius: borderRadius,
           border: Border.all(
-            color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.10),
+            color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.08),
             width: 0.6,
           ),
         ),
@@ -46,16 +47,10 @@ class LiquidGlassSurface extends StatelessWidget {
     }
 
     final baseTint = tintColor ??
-        (isDark
-            ? const Color(0xB81E1F24)
-            : const Color(0xD9FFFFFF));
-
-    final sheenTop = isDark
-        ? Colors.white.withValues(alpha: 0.11)
-        : Colors.white.withValues(alpha: 0.55);
-    final sheenBottom = isDark
-        ? Colors.white.withValues(alpha: 0.03)
-        : Colors.white.withValues(alpha: 0.15);
+        (isDark ? const Color(0xD91A1C22) : const Color(0xECFFFFFF));
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.13)
+        : Colors.black.withValues(alpha: 0.07);
 
     return Container(
       decoration: BoxDecoration(
@@ -63,10 +58,10 @@ class LiquidGlassSurface extends StatelessWidget {
         boxShadow: elevated
             ? [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.075),
-                  blurRadius: isDark ? 20 : 14,
-                  offset: const Offset(0, 5),
-                  spreadRadius: -2,
+                  color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.09),
+                  blurRadius: isDark ? 18 : 14,
+                  offset: const Offset(0, 4),
+                  spreadRadius: -1,
                 ),
               ]
             : null,
@@ -75,25 +70,14 @@ class LiquidGlassSurface extends StatelessWidget {
         borderRadius: borderRadius,
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: CustomPaint(
-            foregroundPainter: _LiquidSpecularRimPainter(
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
               borderRadius: borderRadius,
-              isDark: isDark,
+              color: baseTint,
+              border: Border.all(color: borderColor, width: 0.7),
             ),
-            child: Container(
-              padding: padding,
-              decoration: BoxDecoration(
-                borderRadius: borderRadius,
-                color: baseTint,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [sheenTop, Colors.transparent, sheenBottom],
-                  stops: const [0.0, 0.5, 1.0],
-                ),
-              ),
-              child: child,
-            ),
+            child: child,
           ),
         ),
       ),
@@ -101,53 +85,7 @@ class LiquidGlassSurface extends StatelessWidget {
   }
 }
 
-class _LiquidSpecularRimPainter extends CustomPainter {
-  const _LiquidSpecularRimPainter({
-    required this.borderRadius,
-    required this.isDark,
-  });
-
-  final BorderRadius borderRadius;
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rrect = borderRadius.toRRect(rect.deflate(0.45));
-    final shader = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: isDark
-          ? [
-              Colors.white.withValues(alpha: 0.28),
-              Colors.white.withValues(alpha: 0.09),
-              Colors.white.withValues(alpha: 0.05),
-              Colors.white.withValues(alpha: 0.16),
-            ]
-          : [
-              Colors.white.withValues(alpha: 0.95),
-              Colors.black.withValues(alpha: 0.06),
-              Colors.black.withValues(alpha: 0.05),
-              Colors.white.withValues(alpha: 0.80),
-            ],
-      stops: const [0.0, 0.35, 0.72, 1.0],
-    ).createShader(rect);
-
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..shader = shader
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.85,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _LiquidSpecularRimPainter oldDelegate) =>
-      oldDelegate.borderRadius != borderRadius || oldDelegate.isDark != isDark;
-}
-
-/// Interactive floating Liquid Glass circular or pill button (iOS 26 navigation).
+/// Interactive floating Liquid Glass circular or pill button.
 class LiquidGlassButton extends StatelessWidget {
   const LiquidGlassButton({
     super.key,
@@ -177,7 +115,7 @@ class LiquidGlassButton extends StatelessWidget {
       tintColor: tintColor,
       enabled: enabled,
       elevated: elevated,
-      blurSigma: 26,
+      blurSigma: 22,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -202,16 +140,18 @@ class LiquidGlassTabSpec {
     required this.activeIcon,
     required this.label,
     this.badgeCount = 0,
+    this.customIcon,
   });
 
   final IconData icon;
   final IconData activeIcon;
   final String label;
   final int badgeCount;
+  final Widget? customIcon;
 }
 
-/// Apple iOS 26 Floating Liquid Glass Bottom Tab Bar matching Telegram's
-/// sleek dark/light floating glass pill with soft active lens highlight.
+/// Sleek floating Liquid Glass Bottom 4-Tab Bar (`Chats · Contacts · Settings · Profile`)
+/// matching modern Telegram Android/iOS floating pill geometry and crisp contrast.
 class LiquidGlassTabBar extends StatelessWidget {
   const LiquidGlassTabBar({
     super.key,
@@ -232,28 +172,27 @@ class LiquidGlassTabBar extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final primary = theme.colorScheme.primary;
     final inactive = isDark
-        ? Colors.white.withValues(alpha: 0.78)
-        : const Color(0xFF3A3A3C);
+        ? Colors.white.withValues(alpha: 0.72)
+        : const Color(0xFF535B64);
 
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
         child: LiquidGlassSurface(
-          borderRadius: BorderRadius.circular(32),
-          blurSigma: 30,
+          borderRadius: BorderRadius.circular(31),
+          blurSigma: 26,
           enabled: glassEnabled,
-          padding: const EdgeInsets.all(4.5),
+          padding: const EdgeInsets.all(4),
           child: SizedBox(
-            height: 56,
+            height: 54,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final itemWidth = constraints.maxWidth / tabs.length;
                 return Stack(
                   children: [
-                    // Soft iOS 26 morphing active glass lens (zero harsh borders)
                     AnimatedPositioned(
-                      duration: const Duration(milliseconds: 260),
+                      duration: const Duration(milliseconds: 240),
                       curve: Curves.easeOutCubic,
                       left: currentIndex * itemWidth,
                       top: 0,
@@ -261,10 +200,10 @@ class LiquidGlassTabBar extends StatelessWidget {
                       width: itemWidth,
                       child: Container(
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(28),
+                          borderRadius: BorderRadius.circular(27),
                           color: isDark
-                              ? Colors.white.withValues(alpha: 0.13)
-                              : const Color(0xFFEAEAEF).withValues(alpha: 0.85),
+                              ? primary.withValues(alpha: 0.16)
+                              : primary.withValues(alpha: 0.11),
                         ),
                       ),
                     ),
@@ -281,26 +220,29 @@ class LiquidGlassTabBar extends StatelessWidget {
                                   Stack(
                                     clipBehavior: Clip.none,
                                     children: [
-                                      Icon(
-                                        i == currentIndex
-                                            ? tabs[i].activeIcon
-                                            : tabs[i].icon,
-                                        size: 24,
-                                        color: i == currentIndex
-                                            ? primary
-                                            : inactive,
-                                      ),
+                                      if (tabs[i].customIcon != null)
+                                        tabs[i].customIcon!
+                                      else
+                                        Icon(
+                                          i == currentIndex
+                                              ? tabs[i].activeIcon
+                                              : tabs[i].icon,
+                                          size: 23,
+                                          color: i == currentIndex
+                                              ? primary
+                                              : inactive,
+                                        ),
                                       if (tabs[i].badgeCount > 0)
                                         Positioned(
                                           right: -13,
                                           top: -5,
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(
-                                              horizontal: 5.5,
+                                              horizontal: 5,
                                               vertical: 1,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: const Color(0xFFFF3B30),
+                                              color: primary,
                                               borderRadius:
                                                   BorderRadius.circular(10),
                                             ),
@@ -310,7 +252,7 @@ class LiquidGlassTabBar extends StatelessWidget {
                                                   : '${tabs[i].badgeCount}',
                                               style: const TextStyle(
                                                 color: Colors.white,
-                                                fontSize: 10.5,
+                                                fontSize: 10,
                                                 fontWeight: FontWeight.w700,
                                               ),
                                             ),
@@ -318,7 +260,7 @@ class LiquidGlassTabBar extends StatelessWidget {
                                         ),
                                     ],
                                   ),
-                                  const SizedBox(height: 2.5),
+                                  const SizedBox(height: 2),
                                   Text(
                                     tabs[i].label,
                                     style: TextStyle(

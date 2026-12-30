@@ -290,7 +290,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
         archivedDialogs.isNotEmpty;
 
     final topInset = MediaQuery.of(context).padding.top;
-    final headerHeight = topInset + 100 + (showFolders ? 38 : 0);
+    final headerHeight = topInset + 102 + (showFolders ? 48 : 0);
 
     return Scaffold(
       body: Stack(
@@ -325,12 +325,17 @@ class _ChatsScreenState extends State<ChatsScreen> {
             )
           else
             ListView.separated(
-              padding: EdgeInsets.fromLTRB(0, headerHeight, 0, 108),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                headerHeight,
+                0,
+                MediaQuery.of(context).padding.bottom + 90,
+              ),
               itemCount: filtered.length + (showArchiveBanner ? 1 : 0),
               separatorBuilder: (_, _) => Divider(
                 height: 0.5,
                 indent: compact ? 70 : 80,
-                color: colors.subtleBorder.withValues(alpha: 0.55),
+                color: colors.subtleBorder.withValues(alpha: 0.35),
               ),
               itemBuilder: (context, index) {
                 if (showArchiveBanner && index == 0) {
@@ -802,42 +807,44 @@ class _ChatsScreenState extends State<ChatsScreen> {
                     ),
                   ),
 
-                  // Horizontal Folder Tabs with Unread Badges & Blue Underline
+                  // Floating Rounded Folder Pill Strip (matches reference `#01/#13`)
                   if (showFolders) ...[
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      height: 32,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        children: [
-                          if (!repo.tweaks.hideAllChatsFolder)
-                            _IosFolderTextTab(
-                              label: 'All Chats',
-                              unreadCount: 0,
-                              selected: _selectedFolderId == null,
-                              onTap: () =>
-                                  setState(() => _selectedFolderId = null),
-                            ),
-                          for (final folder in repo.folders)
-                            _IosFolderTextTab(
-                              label: folder.emoticon != null &&
-                                      folder.emoticon!.isNotEmpty
-                                  ? '${folder.emoticon} ${folder.title}'
-                                  : folder.title,
-                              unreadCount: showBadges
-                                  ? _unreadCountForFolder(repo, folder)
-                                  : 0,
-                              selected: _selectedFolderId == folder.id,
-                              onTap: () =>
-                                  setState(() => _selectedFolderId = folder.id),
-                            ),
-                        ],
+                    const SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: LiquidGlassSurface(
+                        enabled: glass,
+                        elevated: false,
+                        borderRadius: BorderRadius.circular(20),
+                        padding: const EdgeInsets.all(3),
+                        child: SizedBox(
+                          height: 34,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              if (!repo.tweaks.hideAllChatsFolder)
+                                _IosFolderTextTab(
+                                  label: 'All',
+                                  unreadCount: 0,
+                                  selected: _selectedFolderId == null,
+                                  onTap: () =>
+                                      setState(() => _selectedFolderId = null),
+                                ),
+                              for (final folder in repo.folders)
+                                _IosFolderTextTab(
+                                  label: _folderLabel(folder),
+                                  unreadCount: showBadges
+                                      ? _unreadCountForFolder(repo, folder)
+                                      : 0,
+                                  selected: _selectedFolderId == folder.id,
+                                  onTap: () => setState(
+                                    () => _selectedFolderId = folder.id,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                    Divider(
-                      height: 0.5,
-                      color: colors.subtleBorder.withValues(alpha: 0.45),
                     ),
                   ],
                 ],
@@ -845,24 +852,65 @@ class _ChatsScreenState extends State<ChatsScreen> {
             ),
           ),
 
-          // Floating Circular Blue Compose FAB above Bottom Tab Bar (matches reference `#01/#13`)
+          // Stacked Circular Camera + Blue Compose FAB tucked cleanly above Bottom Tab Bar (`#01`)
           if (!_editMode)
             Positioned(
-              right: 18,
-              bottom: 84 + MediaQuery.of(context).padding.bottom,
-              child: FloatingActionButton(
-                heroTag: 'chats_compose_fab',
-                backgroundColor: theme.colorScheme.primary,
-                foregroundColor: theme.colorScheme.onPrimary,
-                shape: const CircleBorder(),
-                onPressed: _showComposeSheet,
-                child: const Icon(CupertinoIcons.pencil, size: 24),
+              right: 16,
+              bottom: MediaQuery.of(context).padding.bottom + 14,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LiquidGlassButton(
+                    enabled: glass,
+                    height: 42,
+                    minWidth: 42,
+                    padding: EdgeInsets.zero,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => NewGroupScreen(repository: repo),
+                        ),
+                      );
+                    },
+                    child: Icon(
+                      CupertinoIcons.camera,
+                      size: 19.5,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: 54,
+                    height: 54,
+                    child: FloatingActionButton(
+                      heroTag: 'chats_compose_fab',
+                      elevation: 4,
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: theme.colorScheme.onPrimary,
+                      shape: const CircleBorder(),
+                      onPressed: _showComposeSheet,
+                      child: const Icon(
+                        CupertinoIcons.chat_bubble_text_fill,
+                        size: 24,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
         ],
       ),
     );
   }
+}
+
+String _folderLabel(ChatFolder folder) {
+  final emo = folder.emoticon?.trim() ?? '';
+  final title = folder.title.trim();
+  if (emo.isEmpty) return title;
+  if (title.isEmpty) return emo;
+  if (title.contains(emo)) return title;
+  return '$emo $title';
 }
 
 class _IosFolderTextTab extends StatelessWidget {
@@ -886,60 +934,49 @@ class _IosFolderTextTab extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 18),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.end,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 13),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected
+              ? activeColor.withValues(alpha: 0.14)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(17),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? activeColor : colors.secondaryText,
-                  ),
-                ),
-                if (unreadCount > 0) ...[
-                  const SizedBox(width: 5),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5.5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? activeColor
-                          : colors.secondaryText.withValues(alpha: 0.28),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      unreadCount > 99 ? '99+' : '$unreadCount',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: selected
-                            ? theme.colorScheme.onPrimary
-                            : theme.colorScheme.onSurface
-                                .withValues(alpha: 0.78),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 6),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              height: 2.8,
-              width: selected ? 44 : 0,
-              decoration: BoxDecoration(
-                color: activeColor,
-                borderRadius: BorderRadius.circular(2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? activeColor : colors.secondaryText,
               ),
             ),
+            if (unreadCount > 0) ...[
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: activeColor,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  unreadCount > 99 ? '99+' : '$unreadCount',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.onPrimary,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1154,13 +1191,46 @@ class _IosDialogRow extends StatelessWidget {
                           ),
                         ),
                       const SizedBox(width: 6),
-                      Text(
-                        timeText,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colors.secondaryText,
+                      if (dialog.pinned && dialog.unreadCount == 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.iosSearchFill,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                CupertinoIcons.pin_fill,
+                                size: 11,
+                                color: colors.secondaryText,
+                              ),
+                              if (timeText.isNotEmpty) ...[
+                                const SizedBox(width: 3),
+                                Text(
+                                  timeText,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: colors.secondaryText,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        )
+                      else
+                        Text(
+                          timeText,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.secondaryText,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   SizedBox(height: compact ? 2 : 4),
@@ -1206,15 +1276,6 @@ class _IosDialogRow extends StatelessWidget {
                                 ),
                               ),
                       ),
-                      if (dialog.pinned && dialog.unreadCount == 0)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: Icon(
-                            CupertinoIcons.pin_fill,
-                            size: 14,
-                            color: colors.secondaryText,
-                          ),
-                        ),
                       if (showUnreadBadge && dialog.unreadCount > 0)
                         Container(
                           margin: const EdgeInsets.only(left: 8),

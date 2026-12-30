@@ -279,19 +279,21 @@ ThemeData buildTeleFastTheme(
   }
 }
 
-/// Telegram iOS message bubble painter with authentic curved bottom corner tail.
+/// Telegram message bubble painter with authentic curved bottom corner tail & soft elevation.
 class IosBubblePainter extends CustomPainter {
   const IosBubblePainter({
     required this.color,
     required this.outgoing,
     required this.radius,
     required this.showTail,
+    this.elevated = false,
   });
 
   final Color color;
   final bool outgoing;
   final double radius;
   final bool showTail;
+  final bool elevated;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -305,46 +307,47 @@ class IosBubblePainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
 
+    final Path path;
     if (!showTail) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), Radius.circular(r)),
-        paint,
-      );
-      return;
-    }
-
-    const tailW = 6.0;
-    final path = Path();
-    if (outgoing) {
-      final right = w - tailW;
-      path.moveTo(r, 0);
-      path.lineTo(right - r, 0);
-      path.quadraticBezierTo(right, 0, right, r);
-      path.lineTo(right, h - 10);
-      // Curved iOS outgoing tail
-      path.quadraticBezierTo(right, h - 2, w, h);
-      path.quadraticBezierTo(right - 4, h, right - 10, h - 2);
-      path.quadraticBezierTo(right - 13, h, right - r, h);
-      path.lineTo(r, h);
-      path.quadraticBezierTo(0, h, 0, h - r);
-      path.lineTo(0, r);
-      path.quadraticBezierTo(0, 0, r, 0);
-      path.close();
+      path = Path()
+        ..addRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, h), Radius.circular(r)),
+        );
     } else {
-      const left = tailW;
-      path.moveTo(left + r, 0);
-      path.lineTo(w - r, 0);
-      path.quadraticBezierTo(w, 0, w, r);
-      path.lineTo(w, h - r);
-      path.quadraticBezierTo(w, h, w - r, h);
-      path.lineTo(left + r, h);
-      path.quadraticBezierTo(left + 13, h, left + 10, h - 2);
-      // Curved iOS incoming tail
-      path.quadraticBezierTo(left + 4, h, 0, h);
-      path.quadraticBezierTo(left, h - 2, left, h - 10);
-      path.lineTo(left, r);
-      path.quadraticBezierTo(left, 0, left + r, 0);
-      path.close();
+      const tailW = 6.0;
+      path = Path();
+      if (outgoing) {
+        final right = w - tailW;
+        path.moveTo(r, 0);
+        path.lineTo(right - r, 0);
+        path.quadraticBezierTo(right, 0, right, r);
+        path.lineTo(right, h - 10);
+        path.quadraticBezierTo(right, h - 2, w, h);
+        path.quadraticBezierTo(right - 4, h, right - 10, h - 2);
+        path.quadraticBezierTo(right - 13, h, right - r, h);
+        path.lineTo(r, h);
+        path.quadraticBezierTo(0, h, 0, h - r);
+        path.lineTo(0, r);
+        path.quadraticBezierTo(0, 0, r, 0);
+        path.close();
+      } else {
+        const left = tailW;
+        path.moveTo(left + r, 0);
+        path.lineTo(w - r, 0);
+        path.quadraticBezierTo(w, 0, w, r);
+        path.lineTo(w, h - r);
+        path.quadraticBezierTo(w, h, w - r, h);
+        path.lineTo(left + r, h);
+        path.quadraticBezierTo(left + 13, h, left + 10, h - 2);
+        path.quadraticBezierTo(left + 4, h, 0, h);
+        path.quadraticBezierTo(left, h - 2, left, h - 10);
+        path.lineTo(left, r);
+        path.quadraticBezierTo(left, 0, left + r, 0);
+        path.close();
+      }
+    }
+    if (elevated) {
+      canvas.drawShadow(path, Colors.black.withValues(alpha: 0.14), 2.5, false);
     }
     canvas.drawPath(path, paint);
   }
@@ -354,7 +357,8 @@ class IosBubblePainter extends CustomPainter {
       oldDelegate.color != color ||
       oldDelegate.outgoing != outgoing ||
       oldDelegate.radius != radius ||
-      oldDelegate.showTail != showTail;
+      oldDelegate.showTail != showTail ||
+      oldDelegate.elevated != elevated;
 }
 
 /// Lightweight Telegram iOS vector doodle wallpaper painter (0 texture RAM).

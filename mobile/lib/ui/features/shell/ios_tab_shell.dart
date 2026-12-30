@@ -91,10 +91,30 @@ class _IosTabShellState extends State<IosTabShell> {
                 activeIcon: CupertinoIcons.settings_solid,
                 label: 'Settings',
               ),
-              const LiquidGlassTabSpec(
+              LiquidGlassTabSpec(
                 icon: CupertinoIcons.person_crop_circle,
                 activeIcon: CupertinoIcons.person_crop_circle_fill,
                 label: 'Profile',
+                customIcon: repo.account != null
+                    ? Container(
+                        padding: const EdgeInsets.all(1.3),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _tabIndex == 3
+                                ? Theme.of(context).colorScheme.primary
+                                : Colors.transparent,
+                            width: 1.6,
+                          ),
+                        ),
+                        child: AvatarView(
+                          peerId: repo.account!.id,
+                          title: repo.account!.displayName,
+                          avatarPath: repo.account!.avatarPath,
+                          radius: 10.5,
+                        ),
+                      )
+                    : null,
               ),
             ],
           ),
@@ -439,10 +459,10 @@ class _TeleFastContactsTabState extends State<_TeleFastContactsTab> {
             ),
           ),
 
-          // Floating Blue Add Contact / New Group FAB above tab bar
+          // Floating Blue Add Contact / New Group FAB tucked cleanly above tab bar
           Positioned(
-            right: 18,
-            bottom: 84 + MediaQuery.of(context).padding.bottom,
+            right: 16,
+            bottom: MediaQuery.of(context).padding.bottom + 14,
             child: FloatingActionButton(
               heroTag: 'contacts_fab',
               backgroundColor: theme.colorScheme.primary,

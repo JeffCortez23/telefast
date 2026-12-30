@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
 import '../../../../domain/models/telefast_models.dart';
@@ -59,7 +60,7 @@ class SettingsScreen extends StatelessWidget {
                   embeddedInTab ? 108 : 36,
                 ),
                 children: [
-                  // Authentic Telegram iOS 26 Settings Top Row: QR orb (left) + Centered Avatar + Edit pill (right)
+                  // Authentic Settings Top Row (`#05`): QR orb (left) + Centered Avatar with Camera badge + `[🔍 | ⋮]` pill (right)
                   if (acc != null) ...[
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -68,8 +69,8 @@ class SettingsScreen extends StatelessWidget {
                         if (!embeddedInTab)
                           LiquidGlassButton(
                             enabled: glassEnabled,
-                            height: 36,
-                            minWidth: 36,
+                            height: 40,
+                            minWidth: 40,
                             padding: EdgeInsets.zero,
                             onTap: () => Navigator.of(context).maybePop(),
                             child: Icon(
@@ -81,13 +82,13 @@ class SettingsScreen extends StatelessWidget {
                         else
                           LiquidGlassButton(
                             enabled: glassEnabled,
-                            height: 36,
-                            minWidth: 36,
+                            height: 40,
+                            minWidth: 40,
                             padding: EdgeInsets.zero,
                             onTap: () => _showMyQrSheet(context, acc, colors),
                             child: Icon(
                               CupertinoIcons.qrcode,
-                              size: 19,
+                              size: 20,
                               color: theme.colorScheme.onSurface,
                             ),
                           ),
@@ -96,25 +97,173 @@ class SettingsScreen extends StatelessWidget {
                           child: GestureDetector(
                             onTap: () =>
                                 showMyProfileSheet(context, repository),
-                            child: AvatarView(
-                              peerId: acc.id,
-                              title: acc.displayName,
-                              avatarPath: acc.avatarPath,
-                              radius: 46,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                AvatarView(
+                                  peerId: acc.id,
+                                  title: acc.displayName,
+                                  avatarPath: acc.avatarPath,
+                                  radius: 48,
+                                ),
+                                Positioned(
+                                  right: 0,
+                                  bottom: 0,
+                                  child: Container(
+                                    width: 28,
+                                    height: 28,
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colors.iosGroupedBg,
+                                        width: 2.2,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      CupertinoIcons.camera_fill,
+                                      size: 13.5,
+                                      color: theme.colorScheme.onPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        LiquidGlassButton(
+                        LiquidGlassSurface(
                           enabled: glassEnabled,
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 15),
-                          onTap: () => showMyProfileSheet(context, repository),
-                          child: Text(
-                            'Edit',
-                            style: TextStyle(
-                              color: theme.colorScheme.onSurface,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
+                          borderRadius: BorderRadius.circular(20),
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: SizedBox(
+                            height: 40,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Appearance & Theme',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 36,
+                                    minHeight: 36,
+                                  ),
+                                  icon: Icon(
+                                    theme.brightness == Brightness.dark
+                                        ? CupertinoIcons.sun_max
+                                        : CupertinoIcons.moon,
+                                    size: 18.5,
+                                    color: theme.colorScheme.onSurface,
+                                  ),
+                                  onPressed: () {
+                                    final next =
+                                        theme.brightness == Brightness.dark
+                                            ? TeleFastThemeMode.light
+                                            : TeleFastThemeMode.iosOled;
+                                    repository.setThemeMode(next);
+                                  },
+                                ),
+                                PopupMenuButton<String>(
+                                  padding: EdgeInsets.zero,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  color: colors.iosCardBg,
+                                  icon: Icon(
+                                    CupertinoIcons.ellipsis_vertical,
+                                    size: 18.5,
+                                    color: theme.colorScheme.onSurface,
+                                  ),
+                                  onSelected: (v) async {
+                                    switch (v) {
+                                      case 'edit':
+                                        showMyProfileSheet(context, repository);
+                                      case 'tweaks':
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) =>
+                                                TeleFastTweaksScreen(
+                                              repository: repository,
+                                            ),
+                                          ),
+                                        );
+                                      case 'logout':
+                                        final confirm =
+                                            await showCupertinoDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) =>
+                                              CupertinoAlertDialog(
+                                            title: const Text(
+                                              'Sign Out of TeleFast?',
+                                            ),
+                                            content: const Text(
+                                              'Your local session will be closed on this device.',
+                                            ),
+                                            actions: [
+                                              CupertinoDialogAction(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              CupertinoDialogAction(
+                                                isDestructiveAction: true,
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, true),
+                                                child: const Text('Sign Out'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (confirm == true) {
+                                          repository.signOut();
+                                        }
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'edit',
+                                      child: Row(
+                                        children: [
+                                          Icon(CupertinoIcons.pencil, size: 18),
+                                          SizedBox(width: 10),
+                                          Text('Edit Profile'),
+                                        ],
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'tweaks',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            CupertinoIcons.slider_horizontal_3,
+                                            size: 18,
+                                          ),
+                                          SizedBox(width: 10),
+                                          Text('TeleFast Settings'),
+                                        ],
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'logout',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            CupertinoIcons.square_arrow_right,
+                                            size: 18,
+                                            color: Color(0xFFFF3B30),
+                                          ),
+                                          SizedBox(width: 10),
+                                          Text(
+                                            'Log Out',
+                                            style: TextStyle(
+                                              color: Color(0xFFFF3B30),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -125,52 +274,40 @@ class SettingsScreen extends StatelessWidget {
                       child: Text(
                         acc.displayName,
                         style: const TextStyle(
-                          fontSize: 24,
+                          fontSize: 23,
                           fontWeight: FontWeight.w700,
                           letterSpacing: -0.35,
                         ),
                       ),
                     ),
                     if (subtitleParts.isNotEmpty) ...[
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 3),
                       Center(
                         child: Text(
                           subtitleParts,
                           style: TextStyle(
-                            fontSize: 14,
-                            color: colors.secondaryText,
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (repository.tweaks.showIds) ...[
-                      const SizedBox(height: 3),
-                      Center(
-                        child: Text(
-                          'ID: ${acc.id}',
-                          style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 13.5,
                             color: colors.secondaryText,
                           ),
                         ),
                       ),
                     ],
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
 
-                  // Main Settings Card matching reference `#05`
+                  // Main 9-Row Settings Card matching reference `#05`
                   _IosSettingsGroup(
                     children: [
                       _IosSettingsTile(
-                        icon: CupertinoIcons.person_fill,
-                        iconBg: const Color(0xFF007AFF),
+                        icon: CupertinoIcons.person_crop_circle_fill,
+                        iconBg: const Color(0xFF2AABEE),
                         title: 'Account',
                         subtitle: 'Number, Username, Bio',
                         onTap: () => showMyProfileSheet(context, repository),
                       ),
                       _IosSettingsTile(
-                        icon: CupertinoIcons.paintbrush_fill,
-                        iconBg: const Color(0xFF5856D6),
+                        icon: CupertinoIcons.chat_bubble_text_fill,
+                        iconBg: const Color(0xFFF5A623),
                         title: 'Chat Settings',
                         subtitle:
                             'Wallpaper, ${repository.settings.themeMode.label}, corners',
@@ -185,10 +322,25 @@ class SettingsScreen extends StatelessWidget {
                         },
                       ),
                       _IosSettingsTile(
-                        icon: CupertinoIcons.smiley_fill,
-                        iconBg: const Color(0xFFFF2D55),
-                        title: 'Chat & Emoji',
-                        subtitle: 'Jumbo emojis, quick reactions, typing',
+                        icon: CupertinoIcons.lock_shield_fill,
+                        iconBg: const Color(0xFF4CD964),
+                        title: 'Privacy and Security',
+                        subtitle: 'Phone masking, IDs, call confirmations',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PrivacySecuritySettingsScreen(
+                                repository: repository,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.bell_fill,
+                        iconBg: const Color(0xFFFF3B30),
+                        title: 'Notifications',
+                        subtitle: 'Badges, muted chats, reactions',
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
@@ -200,8 +352,8 @@ class SettingsScreen extends StatelessWidget {
                         },
                       ),
                       _IosSettingsTile(
-                        icon: CupertinoIcons.tray_2_fill,
-                        iconBg: const Color(0xFF34C759),
+                        icon: CupertinoIcons.chart_pie_fill,
+                        iconBg: const Color(0xFF3378FF),
                         title: 'Data and Storage',
                         subtitle: 'Media download settings, local cache',
                         onTap: () {
@@ -216,7 +368,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                       _IosSettingsTile(
                         icon: CupertinoIcons.folder_fill,
-                        iconBg: const Color(0xFF32ADE6),
+                        iconBg: const Color(0xFF2AABEE),
                         title: 'Chat Folders',
                         subtitle: 'Sort chats into folders',
                         trailingText: '${repository.folders.length}',
@@ -232,13 +384,12 @@ class SettingsScreen extends StatelessWidget {
                       ),
                       _IosSettingsTile(
                         icon: CupertinoIcons.device_laptop,
-                        iconBg: const Color(0xFFFF9500),
+                        iconBg: const Color(0xFF2CC5D8),
                         title: 'Devices',
                         subtitle: 'Manage connected devices',
                         trailingText: repository.sessions.isNotEmpty
                             ? '${repository.sessions.length}'
                             : null,
-                        showDivider: false,
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
@@ -249,18 +400,48 @@ class SettingsScreen extends StatelessWidget {
                           );
                         },
                       ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.battery_25,
+                        iconBg: const Color(0xFFFF9500),
+                        title: 'Power Saving',
+                        subtitle: 'Control blur & wallpaper effects',
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PowerSavingSettingsScreen(
+                                repository: repository,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      _IosSettingsTile(
+                        icon: CupertinoIcons.globe,
+                        iconBg: const Color(0xFFAF52DE),
+                        title: 'Language',
+                        subtitle: 'English',
+                        showDivider: false,
+                        onTap: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Inline message translation is enabled in TeleFast Settings → Chat',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
 
-                  // Dedicated Power Tweaks Card (`#05` Ajustes adicionales)
+                  // Dedicated Standalone TeleFast Settings Card (`#05` -> `#28`)
                   _IosSettingsGroup(
                     children: [
                       _IosSettingsTile(
-                        icon: CupertinoIcons.sparkles,
-                        iconBg: const Color(0xFFAF52DE),
-                        title: 'TeleFast Tweaks',
-                        subtitle: 'Translate, gestures, privacy & Liquid Glass',
+                        icon: CupertinoIcons.settings_solid,
+                        iconBg: const Color(0xFF90CAF9),
+                        title: 'TeleFast Settings',
                         showDivider: false,
                         onTap: () {
                           Navigator.of(context).push(
@@ -273,7 +454,7 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
 
                   // Shortcuts Card
                   _IosSettingsGroup(
@@ -312,69 +493,17 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-
-              // Section 3: Engine & Sign Out
-              _IosSettingsGroup(
-                children: [
-                  _IosSettingsTile(
-                    icon: CupertinoIcons.bolt_fill,
-                    iconBg: const Color(0xFFF59E0B),
-                    title: 'TeleFast Rust Core',
-                    trailingText: 'v${repository.coreVersion}',
-                    showChevron: false,
-                    onTap: () {},
-                  ),
-                  InkWell(
-                    onTap: () async {
-                      final confirm = await showCupertinoDialog<bool>(
-                        context: context,
-                        builder: (ctx) => CupertinoAlertDialog(
-                          title: const Text('Sign Out of TeleFast?'),
-                          content: const Text(
-                            'Your local session will be closed on this device.',
-                          ),
-                          actions: [
-                            CupertinoDialogAction(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('Cancel'),
-                            ),
-                            CupertinoDialogAction(
-                              isDestructiveAction: true,
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: const Text('Sign Out'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirm == true) {
-                        repository.signOut();
-                      }
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 13),
-                      child: Center(
-                        child: Text(
-                          'Log Out',
-                          style: TextStyle(
-                            color: Color(0xFFFF3B30),
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
+                  const SizedBox(height: 16),
+                  Center(
+                    child: Text(
+                      'TeleFast v${repository.coreVersion} · Rust MTProto + SQLite WAL',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.secondaryText,
                       ),
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Center(
-                child: Text(
-                  'TeleFast Mobile · Rust MTProto + SQLite WAL\niOS 26 Liquid Glass',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: colors.secondaryText),
-                ),
-              ),
                 ],
               ),
             ],
@@ -800,7 +929,9 @@ class ChatEmojiSettingsScreen extends StatelessWidget {
   }
 }
 
-/// TeleFast power-user tweaks adapted cleanly to iOS 26 Liquid Glass.
+/// TeleFast Settings Hub matching reference `#28`:
+/// Centered TeleFast badge + version + 5 structured monochrome outline-icon categories
+/// (`General`, `Appearance`, `Chat`, `Passcode`, `Other`) + open-source links card.
 class TeleFastTweaksScreen extends StatelessWidget {
   const TeleFastTweaksScreen({super.key, required this.repository});
 
@@ -811,19 +942,183 @@ class TeleFastTweaksScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: repository,
       builder: (context, _) {
+        final theme = Theme.of(context);
+        final colors = theme.extension<TeleFastColors>()!;
         final t = repository.tweaks;
-        final colors = Theme.of(context).extension<TeleFastColors>()!;
 
         return _LiquidSubpageScaffold(
-          title: 'TeleFast Tweaks',
+          title: '',
+          glassEnabled: t.transparentBars,
+          trailing: LiquidGlassButton(
+            enabled: t.transparentBars,
+            height: 40,
+            minWidth: 40,
+            padding: EdgeInsets.zero,
+            onTap: () {
+              final pretty = const JsonEncoder.withIndent('  ')
+                  .convert(t.toJson());
+              Clipboard.setData(ClipboardData(text: pretty));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('TeleFast Settings JSON copied')),
+              );
+            },
+            child: Icon(
+              CupertinoIcons.share,
+              size: 19,
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
+          children: [
+            Center(
+              child: Container(
+                width: 78,
+                height: 78,
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Icon(
+                  CupertinoIcons.bolt_fill,
+                  size: 40,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Center(
+              child: Text(
+                'TeleFast',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                ),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Center(
+              child: Text(
+                'v${repository.coreVersion} (Rust MTProto)',
+                style: TextStyle(fontSize: 13.5, color: colors.secondaryText),
+              ),
+            ),
+            const SizedBox(height: 22),
+
+            // 5-Section Category Card (`#28`)
+            _IosSettingsGroup(
+              children: [
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.square_grid_2x2,
+                  title: 'General',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          _TeleFastGeneralSubpage(repository: repository),
+                    ),
+                  ),
+                ),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.paintbrush,
+                  title: 'Appearance',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          _TeleFastAppearanceSubpage(repository: repository),
+                    ),
+                  ),
+                ),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.chat_bubble,
+                  title: 'Chat',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          _TeleFastChatSubpage(repository: repository),
+                    ),
+                  ),
+                ),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.lock,
+                  title: 'Passcode',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          PrivacySecuritySettingsScreen(repository: repository),
+                    ),
+                  ),
+                ),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.star,
+                  title: 'Other',
+                  showDivider: false,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          _TeleFastOtherSubpage(repository: repository),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // Links & Project Card (`#28`)
+            _IosSettingsGroup(
+              children: [
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.link,
+                  title: 'Source Code',
+                  trailingAccentText: 'GitHub',
+                  onTap: () => launchUrl(
+                    Uri.parse('https://github.com/JeffCortez23/telefast'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.doc_on_clipboard,
+                  title: 'Export Settings Backup',
+                  subtitle: 'Copy JSON configuration to clipboard',
+                  showDivider: false,
+                  onTap: () {
+                    final pretty = const JsonEncoder.withIndent('  ')
+                        .convert(t.toJson());
+                    Clipboard.setData(ClipboardData(text: pretty));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('TeleFast Settings JSON copied'),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _TeleFastGeneralSubpage extends StatelessWidget {
+  const _TeleFastGeneralSubpage({required this.repository});
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final t = repository.tweaks;
+        return _LiquidSubpageScaffold(
+          title: 'General',
           glassEnabled: t.transparentBars,
           children: [
-            _GroupHeader('GENERAL & PRIVACY'),
+            _GroupHeader('PRIVACY'),
             _IosSettingsGroup(
               children: [
                 _IosSwitchTile(
                   title: 'Hide Phone Number',
-                  subtitle: 'Mask your phone number in Settings',
+                  subtitle: 'Mask your phone number in Settings & Profile',
                   value: t.hidePhoneNumber,
                   onChanged: (v) =>
                       repository.updateTweaks(t.copyWith(hidePhoneNumber: v)),
@@ -832,72 +1127,142 @@ class TeleFastTweaksScreen extends StatelessWidget {
                   title: 'Show Peer & Message IDs',
                   subtitle: 'Display numeric Telegram IDs in Info & Menus',
                   value: t.showIds,
+                  showDivider: false,
                   onChanged: (v) =>
                       repository.updateTweaks(t.copyWith(showIds: v)),
                 ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _GroupHeader('BEHAVIOR & CONFIRMATIONS'),
+            _IosSettingsGroup(
+              children: [
                 _IosSwitchTile(
                   title: 'Ignore Muted Count in Badges',
-                  subtitle: 'Only count unmuted chats on the Chats tab badge',
+                  subtitle: 'Only count unmuted chats on the Chats badge',
                   value: t.ignoreMutedCount,
                   onChanged: (v) =>
                       repository.updateTweaks(t.copyWith(ignoreMutedCount: v)),
                 ),
                 _IosSwitchTile(
                   title: 'Ask Before Calling',
-                  subtitle: 'Show confirmation dialog before starting calls',
+                  subtitle: 'Confirm before placing voice or video calls',
                   value: t.askBeforeCall,
                   onChanged: (v) =>
                       repository.updateTweaks(t.copyWith(askBeforeCall: v)),
                 ),
                 _IosSwitchTile(
                   title: 'Confirm Voice & Video Notes',
-                  subtitle: 'Ask before sending recorded audio or video notes',
                   value: t.confirmBeforeAvMessage,
                   onChanged: (v) => repository.updateTweaks(
                     t.copyWith(confirmBeforeAvMessage: v),
                   ),
                 ),
                 _IosSwitchTile(
-                  title: 'Hide Keyboard on Chat Scroll',
-                  value: t.hideKeyboardOnScroll,
+                  title: 'Disable Number Rounding',
+                  subtitle: 'Show exact member/view counts',
+                  value: t.disableNumberRounding,
                   showDivider: false,
                   onChanged: (v) => repository.updateTweaks(
-                    t.copyWith(hideKeyboardOnScroll: v),
+                    t.copyWith(disableNumberRounding: v),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 18),
+          ],
+        );
+      },
+    );
+  }
+}
 
-            _GroupHeader('CHATS & GESTURES'),
+class _TeleFastAppearanceSubpage extends StatelessWidget {
+  const _TeleFastAppearanceSubpage({required this.repository});
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final t = repository.tweaks;
+        return _LiquidSubpageScaffold(
+          title: 'Appearance',
+          glassEnabled: t.transparentBars,
+          children: [
+            _GroupHeader('INTERFACE & LIQUID GLASS'),
             _IosSettingsGroup(
               children: [
                 _IosSwitchTile(
-                  title: 'Swipe Message to Reply',
-                  value: t.swipeToReply,
+                  title: 'Liquid Glass Floating Bars',
+                  subtitle: 'Translucent floating header, composer & tab bar',
+                  value: t.transparentBars,
                   onChanged: (v) =>
-                      repository.updateTweaks(t.copyWith(swipeToReply: v)),
+                      repository.updateTweaks(t.copyWith(transparentBars: v)),
                 ),
                 _IosSwitchTile(
-                  title: 'Confirm Before Sending Sticker',
-                  subtitle: 'Prevent accidental taps in the sticker picker',
-                  value: t.confirmBeforeSendingSticker,
+                  title: 'Show Folder Pill Bar on Top',
+                  value: t.showFoldersOnTop,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(showFoldersOnTop: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Hide "All" Folder Tab',
+                  value: t.hideAllChatsFolder,
                   onChanged: (v) => repository.updateTweaks(
-                    t.copyWith(confirmBeforeSendingSticker: v),
+                    t.copyWith(hideAllChatsFolder: v),
                   ),
                 ),
                 _IosSwitchTile(
-                  title: 'Hide Time on Stickers',
-                  value: t.hideTimeOnSticker,
+                  title: 'Show Seconds in Timestamps',
+                  value: t.showSecondsInTime,
                   onChanged: (v) =>
-                      repository.updateTweaks(t.copyWith(hideTimeOnSticker: v)),
+                      repository.updateTweaks(t.copyWith(showSecondsInTime: v)),
                 ),
+                _IosSwitchTile(
+                  title: 'Disable Bubble Tails',
+                  value: t.disableBubbleTails,
+                  showDivider: false,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(disableBubbleTails: v),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _TeleFastChatSubpage extends StatelessWidget {
+  const _TeleFastChatSubpage({required this.repository});
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final t = repository.tweaks;
+        final colors = Theme.of(context).extension<TeleFastColors>()!;
+        return _LiquidSubpageScaffold(
+          title: 'Chat',
+          glassEnabled: t.transparentBars,
+          children: [
+            _GroupHeader('STICKERS'),
+            _IosSettingsGroup(
+              children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Sticker Size', style: TextStyle(fontSize: 15.5)),
+                      const Text(
+                        'Sticker Size',
+                        style: TextStyle(fontSize: 15.5),
+                      ),
                       Text(
                         '${t.stickerSize.round()} px',
                         style: TextStyle(color: colors.secondaryText),
@@ -914,11 +1279,43 @@ class TeleFastTweaksScreen extends StatelessWidget {
                       repository.updateTweaks(t.copyWith(stickerSize: v)),
                 ),
                 Divider(height: 0.5, indent: 16, color: colors.subtleBorder),
-                _IosSettingsTile(
-                  icon: CupertinoIcons.hand_draw_fill,
-                  iconBg: const Color(0xFFAF52DE),
+                _IosSwitchTile(
+                  title: 'Confirm Before Sending Sticker',
+                  value: t.confirmBeforeSendingSticker,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(confirmBeforeSendingSticker: v),
+                  ),
+                ),
+                _IosSwitchTile(
+                  title: 'Hide Time on Stickers',
+                  value: t.hideTimeOnSticker,
+                  showDivider: false,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(hideTimeOnSticker: v)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _GroupHeader('GESTURES & SCROLLING'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'Swipe Message to Reply',
+                  value: t.swipeToReply,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(swipeToReply: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Hide Keyboard on Chat Scroll',
+                  value: t.hideKeyboardOnScroll,
+                  onChanged: (v) => repository.updateTweaks(
+                    t.copyWith(hideKeyboardOnScroll: v),
+                  ),
+                ),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.hand_draw,
                   title: 'Double-Tap Action',
-                  trailingText: t.doubleTapAction.label,
+                  trailingAccentText: t.doubleTapAction.label,
                   showDivider: false,
                   onTap: () {
                     showCupertinoModalPopup<void>(
@@ -948,21 +1345,18 @@ class TeleFastTweaksScreen extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
-
-            _GroupHeader('MESSAGE MENU ACTIONS'),
+            const SizedBox(height: 16),
+            _GroupHeader('MESSAGE CONTEXT MENU'),
             _IosSettingsGroup(
               children: [
                 _IosSwitchTile(
                   title: 'Inline Translate',
-                  subtitle: 'Translate messages directly inside the bubble',
                   value: t.showTranslate,
                   onChanged: (v) =>
                       repository.updateTweaks(t.copyWith(showTranslate: v)),
                 ),
                 _IosSwitchTile(
                   title: 'Forward Without Quote',
-                  subtitle: 'Send content without the original sender header',
                   value: t.showNoQuoteForward,
                   onChanged: (v) => repository.updateTweaks(
                     t.copyWith(showNoQuoteForward: v),
@@ -983,7 +1377,6 @@ class TeleFastTweaksScreen extends StatelessWidget {
                 ),
                 _IosSwitchTile(
                   title: 'Message Details Inspector',
-                  subtitle: 'Inspect IDs, timestamps, media size & MIME',
                   value: t.showMessageDetails,
                   showDivider: false,
                   onChanged: (v) => repository.updateTweaks(
@@ -992,66 +1385,49 @@ class TeleFastTweaksScreen extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 18),
+          ],
+        );
+      },
+    );
+  }
+}
 
-            _GroupHeader('INTERFACE & APPEARANCE'),
+class _TeleFastOtherSubpage extends StatelessWidget {
+  const _TeleFastOtherSubpage({required this.repository});
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final t = repository.tweaks;
+        return _LiquidSubpageScaffold(
+          title: 'Other',
+          glassEnabled: t.transparentBars,
+          children: [
+            _GroupHeader('ENGINE & DIAGNOSTICS'),
             _IosSettingsGroup(
               children: [
-                _IosSwitchTile(
-                  title: 'iOS 26 Liquid Glass',
-                  subtitle:
-                      'Refractive floating glass headers, composer & tab bar',
-                  value: t.transparentBars,
-                  onChanged: (v) =>
-                      repository.updateTweaks(t.copyWith(transparentBars: v)),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.bolt,
+                  title: 'Rust MTProto Core',
+                  trailingAccentText: 'v${repository.coreVersion}',
+                  onTap: () {},
                 ),
-                _IosSwitchTile(
-                  title: 'Show Folder Tabs on Top',
-                  value: t.showFoldersOnTop,
-                  onChanged: (v) =>
-                      repository.updateTweaks(t.copyWith(showFoldersOnTop: v)),
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.trash,
+                  title: 'Clear Local Media Cache',
+                  onTap: () {
+                    repository.clearMediaCache();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Media cache cleared')),
+                    );
+                  },
                 ),
-                _IosSwitchTile(
-                  title: 'Hide "All Chats" Tab',
-                  value: t.hideAllChatsFolder,
-                  onChanged: (v) => repository.updateTweaks(
-                    t.copyWith(hideAllChatsFolder: v),
-                  ),
-                ),
-                _IosSwitchTile(
-                  title: 'Show Seconds in Timestamps',
-                  value: t.showSecondsInTime,
-                  onChanged: (v) =>
-                      repository.updateTweaks(t.copyWith(showSecondsInTime: v)),
-                ),
-                _IosSwitchTile(
-                  title: 'Disable Bubble Tails',
-                  value: t.disableBubbleTails,
-                  onChanged: (v) => repository.updateTweaks(
-                    t.copyWith(disableBubbleTails: v),
-                  ),
-                ),
-                _IosSwitchTile(
-                  title: 'Disable Number Rounding',
-                  subtitle: 'Show exact member/view counts (e.g. 184,200)',
-                  value: t.disableNumberRounding,
-                  showDivider: false,
-                  onChanged: (v) => repository.updateTweaks(
-                    t.copyWith(disableNumberRounding: v),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-
-            _GroupHeader('CONFIGURATION BACKUP'),
-            _IosSettingsGroup(
-              children: [
-                _IosSettingsTile(
-                  icon: CupertinoIcons.doc_on_clipboard_fill,
-                  iconBg: const Color(0xFF007AFF),
-                  title: 'Copy Tweaks JSON',
-                  showChevron: false,
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.doc_on_clipboard,
+                  title: 'Copy Settings JSON',
                   showDivider: false,
                   onTap: () {
                     final pretty = const JsonEncoder.withIndent('  ')
@@ -1059,10 +1435,116 @@ class TeleFastTweaksScreen extends StatelessWidget {
                     Clipboard.setData(ClipboardData(text: pretty));
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('TeleFast Tweaks JSON copied'),
+                        content: Text('TeleFast Settings JSON copied'),
                       ),
                     );
                   },
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class PrivacySecuritySettingsScreen extends StatelessWidget {
+  const PrivacySecuritySettingsScreen({super.key, required this.repository});
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final t = repository.tweaks;
+        return _LiquidSubpageScaffold(
+          title: 'Privacy and Security',
+          glassEnabled: t.transparentBars,
+          children: [
+            _GroupHeader('PRIVACY'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'Hide Phone Number',
+                  subtitle: 'Mask phone number in Settings & Profile',
+                  value: t.hidePhoneNumber,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(hidePhoneNumber: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Ask Before Calling',
+                  value: t.askBeforeCall,
+                  showDivider: false,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(askBeforeCall: v)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            _GroupHeader('SECURITY'),
+            _IosSettingsGroup(
+              children: [
+                _OutlineSettingsTile(
+                  icon: CupertinoIcons.device_laptop,
+                  title: 'Active Sessions',
+                  trailingAccentText: repository.sessions.isNotEmpty
+                      ? '${repository.sessions.length}'
+                      : 'View',
+                  showDivider: false,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          ActiveSessionsScreen(repository: repository),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class PowerSavingSettingsScreen extends StatelessWidget {
+  const PowerSavingSettingsScreen({super.key, required this.repository});
+  final TeleFastRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final t = repository.tweaks;
+        final s = repository.settings;
+        return _LiquidSubpageScaffold(
+          title: 'Power Saving',
+          glassEnabled: t.transparentBars,
+          children: [
+            _GroupHeader('VISUAL EFFECTS'),
+            _IosSettingsGroup(
+              children: [
+                _IosSwitchTile(
+                  title: 'Liquid Glass Blur Effects',
+                  subtitle: 'Turn off to save GPU power on low battery',
+                  value: t.transparentBars,
+                  onChanged: (v) =>
+                      repository.updateTweaks(t.copyWith(transparentBars: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Chat Doodle Wallpaper',
+                  value: s.showWallpaper,
+                  onChanged: (v) =>
+                      repository.updateSettings(s.copyWith(showWallpaper: v)),
+                ),
+                _IosSwitchTile(
+                  title: 'Auto-Download Media',
+                  value: repository.autoDownloadMedia,
+                  showDivider: false,
+                  onChanged: repository.setAutoDownloadMedia,
                 ),
               ],
             ),
@@ -1312,11 +1794,13 @@ class _LiquidSubpageScaffold extends StatelessWidget {
     required this.title,
     required this.glassEnabled,
     required this.children,
+    this.trailing,
   });
 
   final String title;
   final bool glassEnabled;
   final List<Widget> children;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -1329,7 +1813,7 @@ class _LiquidSubpageScaffold extends StatelessWidget {
       body: Stack(
         children: [
           ListView(
-            padding: EdgeInsets.fromLTRB(16, topInset + 68, 16, 36),
+            padding: EdgeInsets.fromLTRB(16, topInset + 64, 16, 36),
             children: children,
           ),
           Positioned(
@@ -1340,38 +1824,126 @@ class _LiquidSubpageScaffold extends StatelessWidget {
               children: [
                 LiquidGlassButton(
                   enabled: glassEnabled,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  height: 40,
+                  minWidth: 40,
+                  padding: EdgeInsets.zero,
                   onTap: () => Navigator.of(context).maybePop(),
                   child: Icon(
-                    CupertinoIcons.chevron_back,
+                    CupertinoIcons.back,
                     size: 20,
-                    color: theme.colorScheme.primary,
+                    color: theme.colorScheme.onSurface,
                   ),
                 ),
                 const Spacer(),
-                LiquidGlassSurface(
-                  enabled: glassEnabled,
-                  borderRadius: BorderRadius.circular(22),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
-                  ),
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.25,
+                if (title.isNotEmpty)
+                  LiquidGlassSurface(
+                    enabled: glassEnabled,
+                    borderRadius: BorderRadius.circular(20),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 9,
+                    ),
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.25,
+                      ),
                     ),
                   ),
-                ),
                 const Spacer(),
-                const SizedBox(width: 44),
+                trailing ?? const SizedBox(width: 40),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _OutlineSettingsTile extends StatelessWidget {
+  const _OutlineSettingsTile({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.trailingAccentText,
+    this.showDivider = true,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final String? trailingAccentText;
+  final VoidCallback onTap;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.extension<TeleFastColors>()!;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 21,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.84),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 1.5),
+                        Text(
+                          subtitle!,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: colors.secondaryText,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (trailingAccentText != null)
+                  Text(
+                    trailingAccentText!,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider)
+          Divider(
+            height: 0.5,
+            indent: 54,
+            color: colors.subtleBorder.withValues(alpha: 0.6),
+          ),
+      ],
     );
   }
 }
@@ -1405,14 +1977,14 @@ class _IosSettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = Theme.of(context).extension<TeleFastColors>()!;
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.iosCardBg,
+    return Material(
+      color: colors.iosCardBg,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
+        side: BorderSide(
           color: isDark
               ? Colors.white.withValues(alpha: 0.08)
-              : Colors.black.withValues(alpha: 0.05),
+              : Colors.black.withValues(alpha: 0.045),
           width: 0.7,
         ),
       ),

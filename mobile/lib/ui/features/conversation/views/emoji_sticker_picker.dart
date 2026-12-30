@@ -34,38 +34,50 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
     final colors = theme.extension<TeleFastColors>()!;
 
     return Container(
-      height: 292,
+      height: 304,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(top: BorderSide(color: colors.subtleBorder)),
+        color: colors.iosCardBg,
+        border: Border(top: BorderSide(color: colors.subtleBorder, width: 0.5)),
       ),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Row(
-              children: [
-                _ModePill(
-                  icon: Icons.emoji_emotions_outlined,
-                  label: 'Emoji',
-                  selected: _tabIndex == 0,
-                  onTap: () => setState(() => _tabIndex = 0),
-                ),
-                const SizedBox(width: 8),
-                _ModePill(
-                  icon: Icons.sticky_note_2_outlined,
-                  label: 'Stickers',
-                  selected: _tabIndex == 1,
-                  onTap: () => setState(() => _tabIndex = 1),
-                ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: colors.subtleBorder),
           Expanded(
             child: _tabIndex == 0
                 ? _buildEmojiBody(theme, colors)
                 : _buildStickersBody(theme, colors),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: colors.iosSearchFill,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ModePill(
+                        icon: Icons.emoji_emotions_outlined,
+                        label: 'Emoji',
+                        selected: _tabIndex == 0,
+                        onTap: () => setState(() => _tabIndex = 0),
+                      ),
+                      const SizedBox(width: 4),
+                      _ModePill(
+                        icon: Icons.sticky_note_2_outlined,
+                        label: 'Stickers',
+                        selected: _tabIndex == 1,
+                        onTap: () => setState(() => _tabIndex = 1),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
