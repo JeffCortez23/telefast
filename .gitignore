@@ -10,3 +10,4 @@
 Thumbs.db
 mobile/android/app/src/main/jniLibs/
 mobile/ios/Frameworks/
+mobile/ios/Flutter/TeleFastRust.xcconfig

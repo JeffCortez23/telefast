@@ -180,9 +180,72 @@ jobs:
           name: android-arm64
           path: ${{ env.ASSET }}
 
+  build-ios:
+    name: Build (ios-arm64-ipa)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Rust iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-ios-arm64
+
+      - name: Build Rust FFI static library for iOS arm64
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          chmod +x scripts/build-ios-rust.sh
+          ./scripts/build-ios-rust.sh aarch64-apple-ios
+
+      - name: Build unsigned iOS Release app
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+
+      - name: Verify exported Rust FFI symbols in Runner binary
+        run: |
+          nm -gU mobile/build/ios/iphoneos/Runner.app/Runner | grep -E "telefast_init|telefast_wait_event|telefast_send_command"
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          IPA="telefast-${TAG}-ios-arm64-unsigned.ipa"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R mobile/build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qry "${IPA}" Payload
+          rm -rf Payload
+          echo "ASSET=${IPA}" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64-ipa
+          path: ${{ env.ASSET }}
+
   publish:
     name: Publish GitHub Release
-    needs: [build, build-android]
+    needs: [build, build-android, build-ios]
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform archives

@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "telefast-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4630,7 +4630,7 @@ dependencies = [
 
 [[package]]
 name = "telefast-desktop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -4658,7 +4658,7 @@ dependencies = [
 
 [[package]]
 name = "telefast-mobile-ffi"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
