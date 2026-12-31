@@ -373,10 +373,10 @@ class SettingsScreen extends StatelessWidget {
                         subtitle: 'Sort chats into folders',
                         trailingText: '${repository.folders.length}',
                         onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                '${repository.folders.length} Telegram folders synced live via MTProto',
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatFoldersSettingsScreen(
+                                repository: repository,
                               ),
                             ),
                           );
@@ -1502,6 +1502,126 @@ class PrivacySecuritySettingsScreen extends StatelessWidget {
                 ),
               ],
             ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class ChatFoldersSettingsScreen extends StatelessWidget {
+  const ChatFoldersSettingsScreen({super.key, required this.repository});
+
+  final TeleFastRepository repository;
+
+  String _describeFolder(ChatFolder f) {
+    final parts = <String>[];
+    if (f.contacts) parts.add('Contacts');
+    if (f.nonContacts) parts.add('Non-Contacts');
+    if (f.groups) parts.add('Groups');
+    if (f.broadcasts) parts.add('Channels');
+    if (f.bots) parts.add('Bots');
+    if (f.includePeers.isNotEmpty) parts.add('${f.includePeers.length} chats');
+    if (f.excludeRead) parts.add('Unread only');
+    return parts.isEmpty ? 'Custom folder' : parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final colors = Theme.of(context).extension<TeleFastColors>()!;
+        final folders = repository.folders;
+        return _LiquidSubpageScaffold(
+          title: 'Chat Folders',
+          glassEnabled: repository.tweaks.transparentBars,
+          children: [
+            _GroupHeader('TELEGRAM FOLDERS (${folders.length})'),
+            if (folders.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 32),
+                child: Center(
+                  child: Text(
+                    'No custom chat folders synced yet',
+                    style: TextStyle(color: colors.secondaryText),
+                  ),
+                ),
+              )
+            else
+              _IosSettingsGroup(
+                children: [
+                  for (var i = 0; i < folders.length; i++) ...[
+                    ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .primary
+                            .withValues(alpha: 0.14),
+                        child: Text(
+                          (folders[i].emoticon?.trim().isNotEmpty ?? false)
+                              ? folders[i].emoticon!.trim()
+                              : '📁',
+                          style: const TextStyle(fontSize: 18),
+                        ),
+                      ),
+                      title: Text(
+                        folders[i].title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15.5,
+                        ),
+                      ),
+                      subtitle: Text(
+                        _describeFolder(folders[i]),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colors.secondaryText,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Delete folder',
+                        icon: const Icon(
+                          CupertinoIcons.trash,
+                          size: 18,
+                          color: Color(0xFFFF3B30),
+                        ),
+                        onPressed: () async {
+                          final ok = await showCupertinoDialog<bool>(
+                            context: context,
+                            builder: (ctx) => CupertinoAlertDialog(
+                              title: Text('Delete "${folders[i].title}"?'),
+                              content: const Text(
+                                'Chats inside will stay in All Chats.',
+                              ),
+                              actions: [
+                                CupertinoDialogAction(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                CupertinoDialogAction(
+                                  isDestructiveAction: true,
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true) {
+                            repository.deleteFolder(folders[i].id);
+                          }
+                        },
+                      ),
+                    ),
+                    if (i + 1 < folders.length)
+                      Divider(
+                        height: 0.5,
+                        indent: 68,
+                        color: colors.subtleBorder.withValues(alpha: 0.6),
+                      ),
+                  ],
+                ],
+              ),
           ],
         );
       },

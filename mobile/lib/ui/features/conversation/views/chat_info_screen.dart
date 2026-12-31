@@ -42,6 +42,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   void initState() {
     super.initState();
     widget.repository.loadPeerLinks(widget.chatId);
+    widget.repository.loadPeerFullInfo(widget.chatId);
   }
 
   Future<void> _openUrl(String raw) async {
@@ -395,72 +396,115 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                 ),
               ),
 
-              // Rounded Metadata Card (`username`, `ID`)
+              // Rounded Metadata Card (`bio`, `username`, `members`, `ID`)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: colors.iosCardBg,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Column(
-                      children: [
-                        if (d?.username != null && d!.username!.isNotEmpty)
-                          _InfoMetaRow(
-                            label: 'username',
-                            value: '@${d.username}',
-                            valueColor: theme.colorScheme.primary,
-                            onTap: () {
-                              Clipboard.setData(
-                                ClipboardData(text: '@${d.username}'),
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Username copied'),
-                                ),
-                              );
-                            },
-                          ),
-                        if (d?.username != null &&
-                            d!.username!.isNotEmpty &&
-                            (showIds || d.membersCount != null))
-                          Divider(
-                            height: 0.5,
-                            indent: 16,
-                            color: colors.subtleBorder.withValues(alpha: 0.6),
-                          ),
-                        if (d?.membersCount != null)
-                          _InfoMetaRow(
-                            label: d?.peerKind == PeerKind.channel
-                                ? 'subscribers'
-                                : 'members',
-                            value: '${d!.membersCount}',
-                            valueColor: theme.colorScheme.onSurface,
-                          ),
-                        if (d?.membersCount != null && showIds)
-                          Divider(
-                            height: 0.5,
-                            indent: 16,
-                            color: colors.subtleBorder.withValues(alpha: 0.6),
-                          ),
-                        if (showIds ||
-                            (d?.username == null && d?.membersCount == null))
-                          _InfoMetaRow(
-                            label: 'peer ID',
-                            value: '${widget.chatId}',
-                            valueColor: theme.colorScheme.primary,
-                            onTap: () {
-                              Clipboard.setData(
-                                ClipboardData(text: '${widget.chatId}'),
-                              );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Peer ID copied')),
-                              );
-                            },
-                          ),
-                      ],
-                    ),
+                  child: Builder(
+                    builder: (_) {
+                      final full = widget.repository.peerFullInfoFor(widget.chatId);
+                      final bio = full?.bio?.trim();
+                      final members = full?.membersCount ?? d?.membersCount;
+                      final online = full?.onlineCount;
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: colors.iosCardBg,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Column(
+                          children: [
+                            if (bio != null && bio.isNotEmpty) ...[
+                              _InfoMetaRow(
+                                label: 'bio',
+                                value: bio,
+                                valueColor: theme.colorScheme.onSurface,
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: bio));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Bio copied')),
+                                  );
+                                },
+                              ),
+                              Divider(
+                                height: 0.5,
+                                indent: 16,
+                                color: colors.subtleBorder.withValues(alpha: 0.6),
+                              ),
+                            ],
+                            if (d?.username != null && d!.username!.isNotEmpty)
+                              _InfoMetaRow(
+                                label: 'username',
+                                value: '@${d.username}',
+                                valueColor: theme.colorScheme.primary,
+                                onTap: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: '@${d.username}'),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Username copied'),
+                                    ),
+                                  );
+                                },
+                              ),
+                            if (d?.username != null &&
+                                d!.username!.isNotEmpty &&
+                                (showIds || members != null))
+                              Divider(
+                                height: 0.5,
+                                indent: 16,
+                                color: colors.subtleBorder.withValues(alpha: 0.6),
+                              ),
+                            if (members != null)
+                              _InfoMetaRow(
+                                label: d?.peerKind == PeerKind.channel
+                                    ? 'subscribers'
+                                    : 'members',
+                                value: online != null && online > 0
+                                    ? '$members ($online online)'
+                                    : '$members',
+                                valueColor: theme.colorScheme.onSurface,
+                              ),
+                            if (full?.commonChatsCount != null &&
+                                full!.commonChatsCount! > 0) ...[
+                              Divider(
+                                height: 0.5,
+                                indent: 16,
+                                color: colors.subtleBorder.withValues(alpha: 0.6),
+                              ),
+                              _InfoMetaRow(
+                                label: 'groups in common',
+                                value: '${full.commonChatsCount}',
+                                valueColor: theme.colorScheme.onSurface,
+                              ),
+                            ],
+                            if (members != null && showIds)
+                              Divider(
+                                height: 0.5,
+                                indent: 16,
+                                color: colors.subtleBorder.withValues(alpha: 0.6),
+                              ),
+                            if (showIds ||
+                                (d?.username == null && members == null))
+                              _InfoMetaRow(
+                                label: 'peer ID',
+                                value: '${widget.chatId}',
+                                valueColor: theme.colorScheme.primary,
+                                onTap: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: '${widget.chatId}'),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Peer ID copied'),
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),

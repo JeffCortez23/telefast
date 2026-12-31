@@ -430,6 +430,48 @@ pub struct ReactionItem {
     pub chosen: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextEntity {
+    pub kind: String,
+    pub offset: usize,
+    pub length: usize,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineButton {
+    pub text: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub callback_data_b64: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollOption {
+    pub text: String,
+    pub option_b64: String,
+    pub voters: i32,
+    pub chosen: bool,
+    pub correct: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerFullInfo {
+    pub peer_id: i64,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub members_count: Option<i32>,
+    #[serde(default)]
+    pub online_count: Option<i32>,
+    #[serde(default)]
+    pub common_chats_count: Option<i32>,
+    #[serde(default)]
+    pub can_pin: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MediaKind {
     #[default]
@@ -483,6 +525,34 @@ pub enum MediaKind {
         site_name: String,
         url: String,
     },
+    Poll {
+        question: String,
+        options: Vec<PollOption>,
+        total_voters: i32,
+        closed: bool,
+        quiz: bool,
+        multiple_choice: bool,
+        #[serde(default)]
+        solution: Option<String>,
+    },
+    Contact {
+        phone: String,
+        first_name: String,
+        last_name: String,
+        user_id: i64,
+    },
+    Geo {
+        lat_e6: i64,
+        lon_e6: i64,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        address: Option<String>,
+    },
+    Dice {
+        emoticon: String,
+        value: i32,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,6 +575,10 @@ pub struct ChatMessage {
     pub media: MediaKind,
     pub reactions: Vec<ReactionItem>,
     pub views: Option<i32>,
+    #[serde(default)]
+    pub entities: Vec<TextEntity>,
+    #[serde(default)]
+    pub inline_keyboard: Vec<Vec<InlineButton>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -679,6 +753,32 @@ pub enum BackendCommand {
         msg_id: i32,
         emoji: Option<String>,
     },
+    VotePoll {
+        chat_id: i64,
+        msg_id: i32,
+        options_b64: Vec<String>,
+    },
+    PressInlineButton {
+        chat_id: i64,
+        msg_id: i32,
+        data_b64: String,
+    },
+    SaveDraft {
+        chat_id: i64,
+        text: String,
+        reply_to: Option<i32>,
+    },
+    LoadPeerFullInfo {
+        chat_id: i64,
+    },
+    UpdateProfile {
+        first_name: String,
+        last_name: String,
+        bio: String,
+    },
+    DeleteFolder {
+        folder_id: i32,
+    },
     MarkAsRead {
         chat_id: i64,
     },
@@ -783,6 +883,12 @@ pub enum BackendEvent {
         filter: String,
         peers: Vec<DialogSummary>,
         messages: Vec<ChatMessage>,
+    },
+    PeerFullInfoLoaded(PeerFullInfo),
+    BotCallbackResult {
+        message: Option<String>,
+        alert: bool,
+        url: Option<String>,
     },
     NewMessage {
         chat_id: i64,

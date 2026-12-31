@@ -59,6 +59,7 @@ class TeleFastRepository extends ChangeNotifier {
   final Map<int, ChatMessage?> _pinnedByChat = {};
   final Map<int, List<ChatMessage>> _pinnedListByChat = {};
   final Map<int, List<SharedLink>> _linksByChat = {};
+  final Map<int, PeerFullInfo> _fullInfoByPeer = {};
   final Map<int, String> _draftsByChat = {};
   final Set<int> _requestedAvatars = {};
   final Set<String> _requestedPreviews = {};
@@ -129,6 +130,12 @@ class TeleFastRepository extends ChangeNotifier {
       StreamController<JumpToMessageNotice>.broadcast();
   Stream<JumpToMessageNotice> get jumpToMessage =>
       _jumpToMessageController.stream;
+
+  final StreamController<BotCallbackNotice> _botCallbackController =
+      StreamController<BotCallbackNotice>.broadcast();
+  Stream<BotCallbackNotice> get botCallbacks => _botCallbackController.stream;
+
+  PeerFullInfo? peerFullInfoFor(int peerId) => _fullInfoByPeer[peerId];
 
   void _scheduleNotify() {
     if (_disposed) return;
@@ -681,6 +688,50 @@ class TeleFastRepository extends ChangeNotifier {
       'msg_id': msgId,
       'emoji': emoji,
     });
+  }
+
+  void votePoll(int chatId, int msgId, List<String> optionsB64) {
+    _safeSend('VotePoll', {
+      'chat_id': chatId,
+      'msg_id': msgId,
+      'options_b64': optionsB64,
+    });
+  }
+
+  void pressInlineButton(int chatId, int msgId, String dataB64) {
+    _safeSend('PressInlineButton', {
+      'chat_id': chatId,
+      'msg_id': msgId,
+      'data_b64': dataB64,
+    });
+  }
+
+  void saveCloudDraft(int chatId, String text, {int? replyTo}) {
+    _safeSend('SaveDraft', {
+      'chat_id': chatId,
+      'text': text,
+      'reply_to': replyTo,
+    });
+  }
+
+  void loadPeerFullInfo(int chatId) {
+    _safeSend('LoadPeerFullInfo', {'chat_id': chatId});
+  }
+
+  void updateProfile({
+    required String firstName,
+    required String lastName,
+    required String bio,
+  }) {
+    _safeSend('UpdateProfile', {
+      'first_name': firstName,
+      'last_name': lastName,
+      'bio': bio,
+    });
+  }
+
+  void deleteFolder(int folderId) {
+    _safeSend('DeleteFolder', {'folder_id': folderId});
   }
 
   void sendTypingThrottled(int chatId) {
@@ -1325,6 +1376,21 @@ class TeleFastRepository extends ChangeNotifier {
           ToastNotice(message: 'Cleared $mb MB of media cache', isError: false),
         );
 
+      case 'PeerFullInfoLoaded':
+        final info = PeerFullInfo.fromJson(data as Map<String, dynamic>);
+        _fullInfoByPeer[info.peerId] = info;
+        notifyListeners();
+
+      case 'BotCallbackResult':
+        final map = data as Map<String, dynamic>;
+        _botCallbackController.add(
+          BotCallbackNotice(
+            message: map['message'] as String?,
+            alert: (map['alert'] as bool?) ?? false,
+            url: map['url'] as String?,
+          ),
+        );
+
       case 'Toast':
         final map = data as Map<String, dynamic>;
         _toastController.add(
@@ -1392,6 +1458,7 @@ class TeleFastRepository extends ChangeNotifier {
     _toastController.close();
     _chatCreatedController.close();
     _jumpToMessageController.close();
+    _botCallbackController.close();
     _ffi.dispose();
     super.dispose();
   }

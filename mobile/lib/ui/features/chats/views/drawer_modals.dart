@@ -10,15 +10,24 @@ import '../../conversation/views/conversation_screen.dart';
 void showMyProfileSheet(BuildContext context, TeleFastRepository repo) {
   final acc = repo.account;
   if (acc == null) return;
-  final theme = Theme.of(context);
-  final colors = theme.extension<TeleFastColors>()!;
+  repo.loadPeerFullInfo(acc.id);
+  final full = repo.peerFullInfoFor(acc.id);
+  final firstCtrl = TextEditingController(text: acc.firstName);
+  final lastCtrl = TextEditingController(text: acc.lastName);
+  final bioCtrl = TextEditingController(text: full?.bio ?? '');
 
   showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        4,
+        20,
+        MediaQuery.of(ctx).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -28,23 +37,66 @@ void showMyProfileSheet(BuildContext context, TeleFastRepository repo) {
               avatarPath: acc.avatarPath,
               radius: 40,
             ),
-            const SizedBox(height: 12),
-            Text(
-              acc.displayName,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
+            const SizedBox(height: 14),
+            TextField(
+              controller: firstCtrl,
+              decoration: InputDecoration(
+                labelText: 'First Name',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                isDense: true,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
+            TextField(
+              controller: lastCtrl,
+              decoration: InputDecoration(
+                labelText: 'Last Name',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: bioCtrl,
+              maxLines: 3,
+              maxLength: 70,
+              decoration: InputDecoration(
+                labelText: 'Bio',
+                hintText: 'Add a few words about yourself',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () {
+                  final fn = firstCtrl.text.trim();
+                  if (fn.isEmpty) return;
+                  repo.updateProfile(
+                    firstName: fn,
+                    lastName: lastCtrl.text.trim(),
+                    bio: bioCtrl.text.trim(),
+                  );
+                  Navigator.pop(ctx);
+                },
+                child: const Text('Save Profile'),
+              ),
+            ),
+            const SizedBox(height: 8),
             if (acc.username != null && acc.username!.isNotEmpty)
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.alternate_email_rounded),
                 title: Text('@${acc.username}'),
-                subtitle: Text(
-                  'Username',
-                  style: TextStyle(color: colors.secondaryText),
-                ),
+                subtitle: const Text('Username'),
                 trailing: IconButton(
                   icon: const Icon(Icons.copy_rounded, size: 18),
                   onPressed: () {
@@ -53,31 +105,11 @@ void showMyProfileSheet(BuildContext context, TeleFastRepository repo) {
                   },
                 ),
               ),
-            if (acc.phone != null && acc.phone!.isNotEmpty)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.phone_rounded),
-                title: Text('+${acc.phone}'),
-                subtitle: Text(
-                  'Phone',
-                  style: TextStyle(color: colors.secondaryText),
-                ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: '+${acc.phone}'));
-                    Navigator.pop(ctx);
-                  },
-                ),
-              ),
             ListTile(
               dense: true,
               leading: const Icon(Icons.tag_rounded),
               title: Text('${acc.id}'),
-              subtitle: Text(
-                'Telegram User ID',
-                style: TextStyle(color: colors.secondaryText),
-              ),
+              subtitle: const Text('Telegram User ID'),
               trailing: IconButton(
                 icon: const Icon(Icons.copy_rounded, size: 18),
                 onPressed: () {

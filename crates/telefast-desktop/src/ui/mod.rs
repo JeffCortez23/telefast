@@ -592,7 +592,9 @@ impl TeleFastApp {
                 }
                 BackendEvent::PinnedMessagesLoaded { .. }
                 | BackendEvent::JumpToMessageReady { .. }
-                | BackendEvent::GlobalSearchResults { .. } => {}
+                | BackendEvent::GlobalSearchResults { .. }
+                | BackendEvent::PeerFullInfoLoaded(_)
+                | BackendEvent::BotCallbackResult { .. } => {}
                 BackendEvent::NewMessage { chat_id, message } => {
                     let topic_id = message.topic_id;
                     for key in [(chat_id, None), (chat_id, topic_id)] {
@@ -629,6 +631,12 @@ impl TeleFastApp {
                             MediaKind::Audio { .. } => "🎵 Audio".to_owned(),
                             MediaKind::Document { file_name, .. } => format!("📎 {file_name}"),
                             MediaKind::WebPage { title, .. } => title.clone(),
+                            MediaKind::Poll { question, .. } => format!("📊 {question}"),
+                            MediaKind::Contact { first_name, .. } => format!("👤 {first_name}"),
+                            MediaKind::Geo { title, .. } => {
+                                format!("📍 {}", title.as_deref().unwrap_or("Location"))
+                            }
+                            MediaKind::Dice { emoticon, .. } => emoticon.clone(),
                             MediaKind::None => String::new(),
                         }
                     };

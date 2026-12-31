@@ -25,7 +25,7 @@ use crate::config::AppConfig;
 use crate::emoji_sets;
 use crate::model::{
     AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, CallRecord,
-    ContactItem, EventSender,
+    ContactItem, EventSender, PeerFullInfo,
 };
 use crate::paths::AppPaths;
 
@@ -415,6 +415,52 @@ async fn run_backend(
             } => {
                 tokio::spawn(async move {
                     messages::send_reaction(st, chat_id, msg_id, emoji).await;
+                });
+            }
+            BackendCommand::VotePoll {
+                chat_id,
+                msg_id,
+                options_b64,
+            } => {
+                tokio::spawn(async move {
+                    messages::vote_poll(st, chat_id, msg_id, options_b64).await;
+                });
+            }
+            BackendCommand::PressInlineButton {
+                chat_id,
+                msg_id,
+                data_b64,
+            } => {
+                tokio::spawn(async move {
+                    messages::press_inline_button(st, chat_id, msg_id, data_b64).await;
+                });
+            }
+            BackendCommand::SaveDraft {
+                chat_id,
+                text,
+                reply_to,
+            } => {
+                tokio::spawn(async move {
+                    messages::save_draft(st, chat_id, text, reply_to).await;
+                });
+            }
+            BackendCommand::LoadPeerFullInfo { chat_id } => {
+                tokio::spawn(async move {
+                    load_peer_full_info(st, chat_id).await;
+                });
+            }
+            BackendCommand::UpdateProfile {
+                first_name,
+                last_name,
+                bio,
+            } => {
+                tokio::spawn(async move {
+                    update_profile(st, first_name, last_name, bio).await;
+                });
+            }
+            BackendCommand::DeleteFolder { folder_id } => {
+                tokio::spawn(async move {
+                    delete_folder(st, folder_id).await;
                 });
             }
             BackendCommand::MarkAsRead { chat_id } => {
@@ -998,4 +1044,150 @@ fn extract_created_chat_id(updates: &tl::enums::Updates) -> Option<i64> {
         }
     }
     None
+}
+
+async fn load_peer_full_info(state: Arc<BackendState>, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let info = match peer_ref.id.kind() {
+        grammers_session::types::PeerKind::User => {
+            let req = tl::functions::users::GetFullUser {
+                id: tl::enums::InputUser::User(tl::types::InputUser {
+                    user_id: peer_ref.id.bare_id_unchecked(),
+                    access_hash: peer_ref.auth.hash(),
+                }),
+            };
+            match state.client.invoke(&req).await {
+                Ok(tl::enums::users::UserFull::Full(res)) => {
+                    let tl::enums::UserFull::Full(fu) = res.full_user;
+                    Some(PeerFullInfo {
+                        peer_id: chat_id,
+                        bio: fu.about,
+                        members_count: None,
+                        online_count: None,
+                        common_chats_count: Some(fu.common_chats_count),
+                        can_pin: fu.can_pin_message,
+                    })
+                }
+                Err(_) => None,
+            }
+        }
+        grammers_session::types::PeerKind::Channel => {
+            let req = tl::functions::channels::GetFullChannel {
+                channel: tl::enums::InputChannel::Channel(tl::types::InputChannel {
+                    channel_id: peer_ref.id.bare_id_unchecked(),
+                    access_hash: peer_ref.auth.hash(),
+                }),
+            };
+            match state.client.invoke(&req).await {
+                Ok(tl::enums::messages::ChatFull::Full(res)) => match res.full_chat {
+                    tl::enums::ChatFull::ChannelFull(cf) => Some(PeerFullInfo {
+                        peer_id: chat_id,
+                        bio: if cf.about.is_empty() {
+                            None
+                        } else {
+                            Some(cf.about)
+                        },
+                        members_count: cf.participants_count,
+                        online_count: cf.online_count,
+                        common_chats_count: None,
+                        can_pin: true,
+                    }),
+                    _ => None,
+                },
+                Err(_) => None,
+            }
+        }
+        grammers_session::types::PeerKind::Chat => {
+            let req = tl::functions::messages::GetFullChat {
+                chat_id: peer_ref.id.bare_id_unchecked(),
+            };
+            match state.client.invoke(&req).await {
+                Ok(tl::enums::messages::ChatFull::Full(res)) => match res.full_chat {
+                    tl::enums::ChatFull::Full(cf) => Some(PeerFullInfo {
+                        peer_id: chat_id,
+                        bio: if cf.about.is_empty() {
+                            None
+                        } else {
+                            Some(cf.about)
+                        },
+                        members_count: None,
+                        online_count: None,
+                        common_chats_count: None,
+                        can_pin: cf.can_set_username,
+                    }),
+                    _ => None,
+                },
+                Err(_) => None,
+            }
+        }
+    };
+
+    if let Some(full) = info {
+        state.events.send(BackendEvent::PeerFullInfoLoaded(full));
+    }
+}
+
+async fn update_profile(
+    state: Arc<BackendState>,
+    first_name: String,
+    last_name: String,
+    bio: String,
+) {
+    let req = tl::functions::account::UpdateProfile {
+        first_name: Some(first_name.trim().to_owned()),
+        last_name: Some(last_name.trim().to_owned()),
+        about: Some(bio.trim().to_owned()),
+    };
+    match state.client.invoke(&req).await {
+        Ok(tl::enums::User::User(u)) => {
+            let peer_id = PeerId::user_unchecked(u.id).bot_api_dialog_id_unchecked();
+            let av = state.paths.avatar_path(peer_id);
+            let info = AccountInfo {
+                id: peer_id,
+                first_name: u.first_name.unwrap_or_default(),
+                last_name: u.last_name.unwrap_or_default(),
+                username: u.username,
+                phone: u.phone,
+                avatar_path: av.exists().then_some(av),
+            };
+            let _ = state.archive.save_account(&info).await;
+            state
+                .events
+                .send(BackendEvent::AuthStateChanged(AuthState::Authorized(info)));
+            state.events.send(BackendEvent::PeerFullInfoLoaded(PeerFullInfo {
+                peer_id,
+                bio: if bio.trim().is_empty() {
+                    None
+                } else {
+                    Some(bio.trim().to_owned())
+                },
+                ..Default::default()
+            }));
+            state.toast("Profile updated", false);
+        }
+        Ok(_) => {
+            state.toast("Profile updated", false);
+        }
+        Err(err) => {
+            state.toast(format!("Could not update profile: {err}"), true);
+        }
+    }
+}
+
+async fn delete_folder(state: Arc<BackendState>, folder_id: i32) {
+    let req = tl::functions::messages::UpdateDialogFilter {
+        id: folder_id,
+        filter: None,
+    };
+    match state.client.invoke(&req).await {
+        Ok(_) => {
+            state.toast("Folder removed", false);
+            dialogs::load_folders(state).await;
+        }
+        Err(err) => {
+            state.toast(format!("Could not delete folder: {err}"), true);
+        }
+    }
 }

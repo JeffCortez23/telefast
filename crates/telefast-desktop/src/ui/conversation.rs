@@ -1670,6 +1670,59 @@ fn render_bubble_media(
                 });
             None
         }
+        MediaKind::Poll {
+            question,
+            total_voters,
+            ..
+        } => {
+            ui.label(
+                RichText::new(format!("📊 {question} ({total_voters} votes)"))
+                    .font(font_medium(13.0))
+                    .color(palette.text),
+            );
+            None
+        }
+        MediaKind::Contact {
+            first_name,
+            last_name,
+            phone,
+            ..
+        } => {
+            ui.label(
+                RichText::new(format!(
+                    "👤 {} {} ({phone})",
+                    first_name, last_name
+                ))
+                .font(font_medium(13.0))
+                .color(palette.text),
+            );
+            None
+        }
+        MediaKind::Geo {
+            lat_e6,
+            lon_e6,
+            title,
+            ..
+        } => {
+            let label = title.as_deref().unwrap_or("Location");
+            let lat = *lat_e6 as f64 / 1_000_000.0;
+            let lon = *lon_e6 as f64 / 1_000_000.0;
+            if ui
+                .button(format!("📍 {label} ({lat:.4}, {lon:.4})"))
+                .clicked()
+            {
+                platform::open_detached(format!("https://maps.google.com/?q={lat:.6},{lon:.6}"));
+            }
+            None
+        }
+        MediaKind::Dice { emoticon, value } => {
+            ui.label(
+                RichText::new(format!("{emoticon} ({value})"))
+                    .font(font_medium(20.0))
+                    .color(palette.text),
+            );
+            None
+        }
     }
 }
 

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use base64::Engine as _;
 use grammers_client::media::Media;
 use grammers_client::message::{InputMessage, InputReactions, Message};
 use grammers_session::types::PeerRef;
@@ -10,7 +11,8 @@ use grammers_tl_types as tl;
 
 use crate::backend::{BackendState, media};
 use crate::model::{
-    BackendEvent, ChatMessage, MediaKind, ReactionItem, SharedLink, StickerItem,
+    BackendEvent, ChatMessage, InlineButton, MediaKind, PollOption, ReactionItem, SharedLink,
+    StickerItem, TextEntity,
 };
 use crate::paths::AppPaths;
 
@@ -437,6 +439,8 @@ pub fn convert_message_with_names(
             media: MediaKind::None,
             reactions: Vec::new(),
             views: None,
+            entities: Vec::new(),
+            inline_keyboard: Vec::new(),
         };
     }
 
@@ -461,6 +465,8 @@ pub fn convert_message_with_names(
     });
 
     let reactions = extract_reactions(&msg.raw);
+    let entities = extract_entities(&msg.raw);
+    let inline_keyboard = extract_inline_keyboard(&msg.raw);
     let media_kind = convert_media(msg.media().as_ref(), chat_id, msg.id(), paths);
 
     ChatMessage {
@@ -481,6 +487,8 @@ pub fn convert_message_with_names(
         media: media_kind,
         reactions,
         views: msg.view_count(),
+        entities,
+        inline_keyboard,
     }
 }
 
@@ -704,6 +712,8 @@ pub(crate) fn convert_raw_tl_message(
                 media: MediaKind::None,
                 reactions: Vec::new(),
                 views: None,
+                entities: Vec::new(),
+                inline_keyboard: Vec::new(),
             },
             None,
         ));
@@ -736,6 +746,8 @@ pub(crate) fn convert_raw_tl_message(
     let media_obj = m.media.clone().and_then(Media::from_raw);
     let media_kind = convert_media(media_obj.as_ref(), chat_id, m.id, paths);
     let reactions = extract_reactions(raw);
+    let entities = extract_entities(raw);
+    let inline_keyboard = extract_inline_keyboard(raw);
 
     Some((
         ChatMessage {
@@ -756,9 +768,157 @@ pub(crate) fn convert_raw_tl_message(
             media: media_kind,
             reactions,
             views: m.views,
+            entities,
+            inline_keyboard,
         },
         media_obj,
     ))
+}
+
+fn extract_entities(raw: &tl::enums::Message) -> Vec<TextEntity> {
+    let tl::enums::Message::Message(m) = raw else {
+        return Vec::new();
+    };
+    let Some(entities) = &m.entities else {
+        return Vec::new();
+    };
+    entities
+        .iter()
+        .filter_map(|e| match e {
+            tl::enums::MessageEntity::Bold(x) => Some(TextEntity {
+                kind: "Bold".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Italic(x) => Some(TextEntity {
+                kind: "Italic".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Underline(x) => Some(TextEntity {
+                kind: "Underline".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Strike(x) => Some(TextEntity {
+                kind: "Strike".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Code(x) => Some(TextEntity {
+                kind: "Code".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Pre(x) => Some(TextEntity {
+                kind: "Pre".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: if x.language.is_empty() {
+                    None
+                } else {
+                    Some(x.language.clone())
+                },
+            }),
+            tl::enums::MessageEntity::Spoiler(x) => Some(TextEntity {
+                kind: "Spoiler".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Url(x) => Some(TextEntity {
+                kind: "Url".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::TextUrl(x) => Some(TextEntity {
+                kind: "TextUrl".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: Some(x.url.clone()),
+            }),
+            tl::enums::MessageEntity::Mention(x) => Some(TextEntity {
+                kind: "Mention".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Hashtag(x) => Some(TextEntity {
+                kind: "Hashtag".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::BotCommand(x) => Some(TextEntity {
+                kind: "BotCommand".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            tl::enums::MessageEntity::Blockquote(x) => Some(TextEntity {
+                kind: "Blockquote".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn extract_inline_keyboard(raw: &tl::enums::Message) -> Vec<Vec<InlineButton>> {
+    let tl::enums::Message::Message(m) = raw else {
+        return Vec::new();
+    };
+    let Some(tl::enums::ReplyMarkup::ReplyInlineMarkup(markup)) = &m.reply_markup else {
+        return Vec::new();
+    };
+    markup
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let tl::enums::KeyboardInlineButtonRow::Row(r) = row;
+            let btns: Vec<InlineButton> = r
+                .buttons
+                .iter()
+                .filter_map(|b| {
+                    let tl::enums::KeyboardInlineButton::Button(btn) = b;
+                    match &btn.r#type {
+                        tl::enums::InlineButtonType::Url(u) => Some(InlineButton {
+                            text: btn.text.clone(),
+                            url: Some(u.url.clone()),
+                            callback_data_b64: None,
+                        }),
+                        tl::enums::InlineButtonType::Callback(c) => Some(InlineButton {
+                            text: btn.text.clone(),
+                            url: None,
+                            callback_data_b64: Some(
+                                base64::engine::general_purpose::STANDARD.encode(&c.data),
+                            ),
+                        }),
+                        tl::enums::InlineButtonType::UrlAuth(u) => Some(InlineButton {
+                            text: btn.text.clone(),
+                            url: Some(u.url.clone()),
+                            callback_data_b64: None,
+                        }),
+                        tl::enums::InlineButtonType::WebView(w) => Some(InlineButton {
+                            text: btn.text.clone(),
+                            url: Some(w.url.clone()),
+                            callback_data_b64: None,
+                        }),
+                        _ => None,
+                    }
+                })
+                .collect();
+            if btns.is_empty() { None } else { Some(btns) }
+        })
+        .collect()
 }
 
 fn extract_reactions(raw: &tl::enums::Message) -> Vec<ReactionItem> {
@@ -918,6 +1078,81 @@ fn convert_media(
                 url: p.url.clone(),
             },
             _ => MediaKind::None,
+        },
+        Media::Poll(poll) => {
+            let p = &poll.raw;
+            let tl::enums::TextWithEntities::Entities(ref q_ent) = p.question;
+            let res = &poll.raw_results;
+            let result_map: HashMap<Vec<u8>, (i32, bool, bool)> = res
+                .results
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(|r| {
+                    let tl::enums::PollAnswerVoters::Voters(v) = r;
+                    (
+                        v.option.clone(),
+                        (v.voters.unwrap_or(0), v.chosen, v.correct),
+                    )
+                })
+                .collect();
+            let options = p
+                .answers
+                .iter()
+                .filter_map(|ans| {
+                    let tl::enums::PollAnswer::Answer(a) = ans else {
+                        return None;
+                    };
+                    let tl::enums::TextWithEntities::Entities(ref a_ent) = a.text;
+                    let (voters, chosen, correct) =
+                        result_map.get(&a.option).copied().unwrap_or((0, false, false));
+                    Some(PollOption {
+                        text: a_ent.text.clone(),
+                        option_b64: base64::engine::general_purpose::STANDARD.encode(&a.option),
+                        voters,
+                        chosen,
+                        correct,
+                    })
+                })
+                .collect();
+            MediaKind::Poll {
+                question: q_ent.text.clone(),
+                options,
+                total_voters: res.total_voters.unwrap_or(0),
+                closed: p.closed,
+                quiz: p.quiz,
+                multiple_choice: p.multiple_choice,
+                solution: res.solution.clone(),
+            }
+        }
+        Media::Contact(c) => MediaKind::Contact {
+            phone: c.raw.phone_number.clone(),
+            first_name: c.raw.first_name.clone(),
+            last_name: c.raw.last_name.clone(),
+            user_id: c.raw.user_id,
+        },
+        Media::Geo(g) => MediaKind::Geo {
+            lat_e6: (g.raw.lat * 1_000_000.0).round() as i64,
+            lon_e6: (g.raw.long * 1_000_000.0).round() as i64,
+            title: None,
+            address: None,
+        },
+        Media::Venue(v) => {
+            let (lat, lon) = v
+                .geo
+                .as_ref()
+                .map(|g| (g.raw.lat, g.raw.long))
+                .unwrap_or((0.0, 0.0));
+            MediaKind::Geo {
+                lat_e6: (lat * 1_000_000.0).round() as i64,
+                lon_e6: (lon * 1_000_000.0).round() as i64,
+                title: Some(v.raw_venue.title.clone()),
+                address: Some(v.raw_venue.address.clone()),
+            }
+        }
+        Media::Dice(d) => MediaKind::Dice {
+            emoticon: d.raw.emoticon.clone(),
+            value: d.raw.value,
         },
         _ => MediaKind::None,
     }
@@ -1611,6 +1846,119 @@ pub async fn load_peer_links(state: Arc<BackendState>, chat_id: i64) {
     state
         .events
         .send(BackendEvent::PeerLinksLoaded { chat_id, links });
+}
+
+/// Vote (or retract vote with empty `options_b64`) on an official Telegram Poll / Quiz
+/// via `messages.sendVote`, then refresh the message so percentages update live.
+pub async fn vote_poll(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    msg_id: i32,
+    options_b64: Vec<String>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let options: Vec<Vec<u8>> = options_b64
+        .iter()
+        .filter_map(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .collect();
+    let req = tl::functions::messages::SendVote {
+        peer: peer_ref.into(),
+        msg_id,
+        options,
+    };
+    match state.client.invoke(&req).await {
+        Ok(_) => {
+            if let Ok(mut list) = state.client.get_messages_by_id(peer_ref, &[msg_id]).await
+                && let Some(Some(updated)) = list.pop()
+            {
+                let cm = convert_message(&updated, chat_id, None, &state.paths);
+                let _ = state.archive.upsert_messages(std::slice::from_ref(&cm)).await;
+                state.events.send(BackendEvent::MessageEdited {
+                    chat_id,
+                    message: cm,
+                });
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Could not vote in poll: {err}"), true);
+        }
+    }
+}
+
+/// Press an inline bot callback button via `messages.getBotCallbackAnswer`.
+pub async fn press_inline_button(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    msg_id: i32,
+    data_b64: String,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let Ok(data) = base64::engine::general_purpose::STANDARD.decode(&data_b64) else {
+        return;
+    };
+    let req = tl::functions::messages::GetBotCallbackAnswer {
+        game: false,
+        peer: peer_ref.into(),
+        msg_id,
+        data: Some(data),
+        password: None,
+    };
+    match state.client.invoke(&req).await {
+        Ok(tl::enums::messages::BotCallbackAnswer::Answer(ans)) => {
+            if ans.message.is_some() || ans.url.is_some() {
+                state.events.send(BackendEvent::BotCallbackResult {
+                    message: ans.message,
+                    alert: ans.alert,
+                    url: ans.url,
+                });
+            }
+        }
+        Err(err) => {
+            state.toast(format!("Bot button error: {err}"), true);
+        }
+    }
+}
+
+/// Synchronize a message draft to Telegram Cloud (`messages.saveDraft`) so drafts
+/// appear seamlessly across Mobile and Telegram Desktop.
+pub async fn save_draft(
+    state: Arc<BackendState>,
+    chat_id: i64,
+    text: String,
+    reply_to: Option<i32>,
+) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let req = tl::functions::messages::SaveDraft {
+        no_webpage: false,
+        invert_media: false,
+        rich_message: None,
+        reply_to: reply_to.map(|rid| {
+            tl::enums::InputReplyTo::Message(tl::types::InputReplyToMessage {
+                reply_to_msg_id: rid,
+                top_msg_id: None,
+                reply_to_peer_id: None,
+                quote_text: None,
+                quote_entities: None,
+                quote_offset: None,
+                monoforum_peer_id: None,
+                todo_item_id: None,
+                poll_option: None,
+            })
+        }),
+        peer: peer_ref.into(),
+        message: text,
+        entities: None,
+        media: None,
+        effect: None,
+        suggested_post: None,
+    };
+    let _ = state.client.invoke(&req).await;
 }
 
 fn extract_first_url(text: &str) -> Option<String> {

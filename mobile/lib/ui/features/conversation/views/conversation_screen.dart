@@ -25,6 +25,7 @@ import 'emoji_sticker_picker.dart';
 import 'media_players.dart';
 import 'media_viewer_screen.dart';
 import 'pinned_messages_screen.dart';
+import 'rich_message_widgets.dart';
 
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({
@@ -75,6 +76,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   int? _highlightedMessageId;
   Timer? _highlightTimer;
   StreamSubscription<JumpToMessageNotice>? _jumpSub;
+  StreamSubscription<BotCallbackNotice>? _botCallbackSub;
   int _lastKnownMsgCount = 0;
   int _pinnedCycleIndex = 0;
 
@@ -97,6 +99,34 @@ class _ConversationScreenState extends State<ConversationScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _scrollToLoadedMessage(notice.messageId);
         });
+      }
+    });
+    _botCallbackSub = widget.repository.botCallbacks.listen((cb) {
+      if (!mounted) return;
+      if (cb.url != null && cb.url!.isNotEmpty) {
+        final uri = Uri.tryParse(cb.url!);
+        if (uri != null) launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      if (cb.message != null && cb.message!.isNotEmpty) {
+        if (cb.alert) {
+          showCupertinoDialog<void>(
+            context: context,
+            builder: (ctx) => CupertinoAlertDialog(
+              content: Text(cb.message!),
+              actions: [
+                CupertinoDialogAction(
+                  isDefaultAction: true,
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(cb.message!)),
+          );
+        }
       }
     });
     if (widget.initialJumpMessageId != null) {
@@ -202,11 +232,18 @@ class _ConversationScreenState extends State<ConversationScreen> {
   @override
   void dispose() {
     _jumpSub?.cancel();
+    _botCallbackSub?.cancel();
     _highlightTimer?.cancel();
     _voiceTimer?.cancel();
     _voiceRecorder?.dispose();
     if (_editingMessage == null) {
-      widget.repository.setDraft(widget.chatId, _composerController.text);
+      final draftText = _composerController.text;
+      widget.repository.setDraft(widget.chatId, draftText);
+      widget.repository.saveCloudDraft(
+        widget.chatId,
+        draftText.trim(),
+        replyTo: _replyingTo?.id,
+      );
     }
     widget.repository.clearActiveChat();
     _composerController.dispose();
@@ -1463,6 +1500,41 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                                       widget.chatId,
                                                       msg.id,
                                                     ),
+                                                onVotePoll: (opts) => repo
+                                                    .votePoll(
+                                                      widget.chatId,
+                                                      msg.id,
+                                                      opts,
+                                                    ),
+                                                onPressInlineButton: (data) =>
+                                                    repo.pressInlineButton(
+                                                      widget.chatId,
+                                                      msg.id,
+                                                      data,
+                                                    ),
+                                                onTapCommand: (tok) {
+                                                  if (tok.startsWith('/')) {
+                                                    repo.sendText(
+                                                      widget.chatId,
+                                                      tok,
+                                                      topicId: widget.topicId,
+                                                    );
+                                                  } else if (tok
+                                                      .startsWith('@')) {
+                                                    Clipboard.setData(
+                                                      ClipboardData(text: tok),
+                                                    );
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Copied $tok',
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }
+                                                },
                                               ),
                                       ),
                                     );
@@ -2598,6 +2670,9 @@ class _IosMessageRow extends StatelessWidget {
     required this.onDoubleTap,
     required this.onOpenMedia,
     required this.onDownloadMedia,
+    required this.onVotePoll,
+    required this.onPressInlineButton,
+    this.onTapCommand,
   });
 
   final ChatMessage message;
@@ -2620,6 +2695,9 @@ class _IosMessageRow extends StatelessWidget {
   final VoidCallback onDoubleTap;
   final VoidCallback onOpenMedia;
   final VoidCallback onDownloadMedia;
+  final void Function(List<String> optionsB64) onVotePoll;
+  final void Function(String dataB64) onPressInlineButton;
+  final void Function(String token)? onTapCommand;
 
   @override
   Widget build(BuildContext context) {
@@ -3160,6 +3238,54 @@ class _IosMessageRow extends StatelessWidget {
                     ),
                   ),
                 ),
+              ] else if (message.media.isPoll) ...[
+                PollBubbleWidget(
+                  media: message.media,
+                  outgoing: outgoing,
+                  textColor: textColor,
+                  onVote: onVotePoll,
+                ),
+              ] else if (message.media.isContact) ...[
+                ContactCardWidget(
+                  media: message.media,
+                  outgoing: outgoing,
+                  textColor: textColor,
+                ),
+              ] else if (message.media.isGeo) ...[
+                GeoCardWidget(
+                  media: message.media,
+                  outgoing: outgoing,
+                  textColor: textColor,
+                ),
+              ] else if (message.media.isDice) ...[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      message.media.diceEmoticon ?? '🎲',
+                      style: const TextStyle(fontSize: 42),
+                    ),
+                    const SizedBox(width: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: textColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${message.media.diceValue ?? 1}',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ] else if (message.media.isAudio) ...[
                 VoiceNoteBubble(
                   media: message.media,
@@ -3245,22 +3371,14 @@ class _IosMessageRow extends StatelessWidget {
                 canInlineTimestamp
                     ? Stack(
                         children: [
-                          Text.rich(
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: message.text,
-                                  style: TextStyle(
-                                    fontSize: fontSize,
-                                    height: 1.3,
-                                    color: textColor,
-                                  ),
-                                ),
-                                WidgetSpan(
-                                  child: SizedBox(width: metaWidth, height: 14),
-                                ),
-                              ],
-                            ),
+                          RichMessageText(
+                            text: message.text,
+                            entities: message.entities,
+                            fontSize: fontSize,
+                            textColor: textColor,
+                            outgoing: outgoing,
+                            trailingSpacerWidth: metaWidth,
+                            onTapCommandOrMention: onTapCommand,
                           ),
                           Positioned(
                             right: 0,
@@ -3303,13 +3421,13 @@ class _IosMessageRow extends StatelessWidget {
                           ),
                         ],
                       )
-                    : Text(
-                        message.text,
-                        style: TextStyle(
-                          fontSize: fontSize,
-                          height: 1.3,
-                          color: textColor,
-                        ),
+                    : RichMessageText(
+                        text: message.text,
+                        entities: message.entities,
+                        fontSize: fontSize,
+                        textColor: textColor,
+                        outgoing: outgoing,
+                        onTapCommandOrMention: onTapCommand,
                       ),
               if (translatedText != null && translatedText!.isNotEmpty) ...[
                 Padding(
@@ -3441,11 +3559,25 @@ class _IosMessageRow extends StatelessWidget {
             child: Align(
               alignment:
                   outgoing ? Alignment.centerRight : Alignment.centerLeft,
-              child: GestureDetector(
-                onTap: onTap,
-                onLongPress: onLongPress,
-                onDoubleTap: selectMode ? null : onDoubleTap,
-                child: bubble,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: outgoing
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    onTap: onTap,
+                    onLongPress: onLongPress,
+                    onDoubleTap: selectMode ? null : onDoubleTap,
+                    child: bubble,
+                  ),
+                  if (message.inlineKeyboard.isNotEmpty)
+                    InlineKeyboardWidget(
+                      rows: message.inlineKeyboard,
+                      maxWidth: maxWidth,
+                      onPressCallback: onPressInlineButton,
+                    ),
+                ],
               ),
             ),
           ),

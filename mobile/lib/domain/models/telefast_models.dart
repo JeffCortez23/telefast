@@ -739,6 +739,111 @@ class ReactionItem {
   }
 }
 
+class TextEntity {
+  const TextEntity({
+    required this.kind,
+    required this.offset,
+    required this.length,
+    this.url,
+  });
+
+  final String kind;
+  final int offset;
+  final int length;
+  final String? url;
+
+  factory TextEntity.fromJson(Map<String, dynamic> json) {
+    return TextEntity(
+      kind: (json['kind'] as String?) ?? '',
+      offset: (json['offset'] as num?)?.toInt() ?? 0,
+      length: (json['length'] as num?)?.toInt() ?? 0,
+      url: json['url'] as String?,
+    );
+  }
+}
+
+class InlineButton {
+  const InlineButton({
+    required this.text,
+    this.url,
+    this.callbackDataB64,
+  });
+
+  final String text;
+  final String? url;
+  final String? callbackDataB64;
+
+  factory InlineButton.fromJson(Map<String, dynamic> json) {
+    return InlineButton(
+      text: (json['text'] as String?) ?? '',
+      url: json['url'] as String?,
+      callbackDataB64: json['callback_data_b64'] as String?,
+    );
+  }
+}
+
+class PollOption {
+  const PollOption({
+    required this.text,
+    required this.optionB64,
+    required this.voters,
+    required this.chosen,
+    required this.correct,
+  });
+
+  final String text;
+  final String optionB64;
+  final int voters;
+  final bool chosen;
+  final bool correct;
+
+  factory PollOption.fromJson(Map<String, dynamic> json) {
+    return PollOption(
+      text: (json['text'] as String?) ?? '',
+      optionB64: (json['option_b64'] as String?) ?? '',
+      voters: (json['voters'] as num?)?.toInt() ?? 0,
+      chosen: (json['chosen'] as bool?) ?? false,
+      correct: (json['correct'] as bool?) ?? false,
+    );
+  }
+}
+
+class PeerFullInfo {
+  const PeerFullInfo({
+    required this.peerId,
+    this.bio,
+    this.membersCount,
+    this.onlineCount,
+    this.commonChatsCount,
+    this.canPin = false,
+  });
+
+  final int peerId;
+  final String? bio;
+  final int? membersCount;
+  final int? onlineCount;
+  final int? commonChatsCount;
+  final bool canPin;
+
+  factory PeerFullInfo.fromJson(Map<String, dynamic> json) {
+    return PeerFullInfo(
+      peerId: (json['peer_id'] as num?)?.toInt() ?? 0,
+      bio: json['bio'] as String?,
+      membersCount: (json['members_count'] as num?)?.toInt(),
+      onlineCount: (json['online_count'] as num?)?.toInt(),
+      commonChatsCount: (json['common_chats_count'] as num?)?.toInt(),
+      canPin: (json['can_pin'] as bool?) ?? false,
+    );
+  }
+}
+
+class BotCallbackNotice {
+  const BotCallbackNotice({this.message, this.alert = false, this.url});
+  final String? message;
+  final bool alert;
+  final String? url;
+}
+
 class MessageMedia {
   const MessageMedia({
     required this.kind,
@@ -755,6 +860,21 @@ class MessageMedia {
     this.title,
     this.roundMessage = false,
     this.isVoice = false,
+    this.pollQuestion,
+    this.pollOptions = const [],
+    this.pollTotalVoters = 0,
+    this.pollClosed = false,
+    this.pollQuiz = false,
+    this.pollMultipleChoice = false,
+    this.pollSolution,
+    this.contactPhone,
+    this.contactName,
+    this.contactUserId,
+    this.lat,
+    this.lon,
+    this.geoAddress,
+    this.diceEmoticon,
+    this.diceValue,
   });
 
   final String kind;
@@ -771,6 +891,21 @@ class MessageMedia {
   final String? title;
   final bool roundMessage;
   final bool isVoice;
+  final String? pollQuestion;
+  final List<PollOption> pollOptions;
+  final int pollTotalVoters;
+  final bool pollClosed;
+  final bool pollQuiz;
+  final bool pollMultipleChoice;
+  final String? pollSolution;
+  final String? contactPhone;
+  final String? contactName;
+  final int? contactUserId;
+  final double? lat;
+  final double? lon;
+  final String? geoAddress;
+  final String? diceEmoticon;
+  final int? diceValue;
 
   bool get isNone => kind == 'None';
   bool get isPhoto => kind == 'Photo';
@@ -780,6 +915,10 @@ class MessageMedia {
   bool get isVoiceNote => kind == 'Audio' && isVoice;
   bool get isSticker => kind == 'Sticker';
   bool get isWebPage => kind == 'WebPage';
+  bool get isPoll => kind == 'Poll';
+  bool get isContact => kind == 'Contact';
+  bool get isGeo => kind == 'Geo';
+  bool get isDice => kind == 'Dice';
   bool get isImageDocument =>
       kind == 'Document' && (mimeType?.startsWith('image/') ?? false);
 
@@ -804,6 +943,21 @@ class MessageMedia {
       title: title,
       roundMessage: roundMessage,
       isVoice: isVoice,
+      pollQuestion: pollQuestion,
+      pollOptions: pollOptions,
+      pollTotalVoters: pollTotalVoters,
+      pollClosed: pollClosed,
+      pollQuiz: pollQuiz,
+      pollMultipleChoice: pollMultipleChoice,
+      pollSolution: pollSolution,
+      contactPhone: contactPhone,
+      contactName: contactName,
+      contactUserId: contactUserId,
+      lat: lat,
+      lon: lon,
+      geoAddress: geoAddress,
+      diceEmoticon: diceEmoticon,
+      diceValue: diceValue,
     );
   }
 
@@ -817,6 +971,11 @@ class MessageMedia {
       final data = entry.value is Map<String, dynamic>
           ? entry.value as Map<String, dynamic>
           : const <String, dynamic>{};
+      final first = (data['first_name'] as String?) ?? '';
+      final last = (data['last_name'] as String?) ?? '';
+      final fullName = '$first $last'.trim();
+      final latE6 = (data['lat_e6'] as num?)?.toInt();
+      final lonE6 = (data['lon_e6'] as num?)?.toInt();
       return MessageMedia(
         kind: kind,
         localPath: data['local_path'] as String?,
@@ -832,6 +991,24 @@ class MessageMedia {
         title: data['title'] as String?,
         roundMessage: (data['round_message'] as bool?) ?? false,
         isVoice: (data['is_voice'] as bool?) ?? false,
+        pollQuestion: data['question'] as String?,
+        pollOptions: (data['options'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(PollOption.fromJson)
+            .toList(),
+        pollTotalVoters: (data['total_voters'] as num?)?.toInt() ?? 0,
+        pollClosed: (data['closed'] as bool?) ?? false,
+        pollQuiz: (data['quiz'] as bool?) ?? false,
+        pollMultipleChoice: (data['multiple_choice'] as bool?) ?? false,
+        pollSolution: data['solution'] as String?,
+        contactPhone: data['phone'] as String?,
+        contactName: fullName.isEmpty ? null : fullName,
+        contactUserId: (data['user_id'] as num?)?.toInt(),
+        lat: latE6 != null ? latE6 / 1000000.0 : null,
+        lon: lonE6 != null ? lonE6 / 1000000.0 : null,
+        geoAddress: data['address'] as String?,
+        diceEmoticon: data['emoticon'] as String?,
+        diceValue: (data['value'] as num?)?.toInt(),
       );
     }
     return const MessageMedia(kind: 'None');
@@ -879,6 +1056,8 @@ class ChatMessage {
     required this.media,
     required this.reactions,
     this.views,
+    this.entities = const [],
+    this.inlineKeyboard = const [],
   });
 
   final int id;
@@ -898,6 +1077,8 @@ class ChatMessage {
   final MessageMedia media;
   final List<ReactionItem> reactions;
   final int? views;
+  final List<TextEntity> entities;
+  final List<List<InlineButton>> inlineKeyboard;
 
   ChatMessage copyWith({MessageMedia? media, bool? pinned}) {
     return ChatMessage(
@@ -918,11 +1099,15 @@ class ChatMessage {
       media: media ?? this.media,
       reactions: reactions,
       views: views,
+      entities: entities,
+      inlineKeyboard: inlineKeyboard,
     );
   }
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     final reactionsRaw = json['reactions'] as List<dynamic>? ?? const [];
+    final entitiesRaw = json['entities'] as List<dynamic>? ?? const [];
+    final kbRaw = json['inline_keyboard'] as List<dynamic>? ?? const [];
     return ChatMessage(
       id: (json['id'] as num?)?.toInt() ?? 0,
       chatId: (json['chat_id'] as num?)?.toInt() ?? 0,
@@ -943,6 +1128,20 @@ class ChatMessage {
           .map((e) => ReactionItem.fromJson(e as Map<String, dynamic>))
           .toList(),
       views: (json['views'] as num?)?.toInt(),
+      entities: entitiesRaw
+          .whereType<Map<String, dynamic>>()
+          .map(TextEntity.fromJson)
+          .toList(),
+      inlineKeyboard: kbRaw
+          .whereType<List<dynamic>>()
+          .map(
+            (row) => row
+                .whereType<Map<String, dynamic>>()
+                .map(InlineButton.fromJson)
+                .toList(),
+          )
+          .where((row) => row.isNotEmpty)
+          .toList(),
     );
   }
 }
