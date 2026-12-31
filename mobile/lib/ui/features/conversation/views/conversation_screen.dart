@@ -20,12 +20,15 @@ import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../calls/views/call_screen.dart';
 import '../../camera/views/in_app_camera_screen.dart';
+import 'animated_sticker_widget.dart';
 import 'chat_info_screen.dart';
 import 'emoji_sticker_picker.dart';
+import 'media_album_bubble.dart';
 import 'media_players.dart';
 import 'media_viewer_screen.dart';
 import 'pinned_messages_screen.dart';
 import 'rich_message_widgets.dart';
+import 'scheduled_messages_screen.dart';
 
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({
@@ -317,7 +320,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
     }
   }
 
-  void _send() {
+  void _send({bool silent = false, int? scheduleDate}) {
     final text = _composerController.text.trim();
     if (text.isEmpty) return;
     HapticFeedback.lightImpact();
@@ -337,12 +340,61 @@ class _ConversationScreenState extends State<ConversationScreen> {
       text,
       replyTo: _replyingTo?.id,
       topicId: widget.topicId,
+      silent: silent,
+      scheduleDate: scheduleDate,
     );
     _composerController.clear();
     setState(() {
       _replyingTo = null;
       _keywordSuggestions = const [];
     });
+  }
+
+  Future<void> _showSendOptionsMenu() async {
+    if (_editingMessage != null) return;
+    HapticFeedback.mediumImpact();
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('Send Options'),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _send(silent: true);
+            },
+            child: const Text('Send Without Sound'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final ts = await showScheduleDateTimePicker(context);
+              if (ts != null && mounted) {
+                _send(scheduleDate: ts);
+              }
+            },
+            child: const Text('Schedule Message'),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+      ),
+    );
+  }
+
+  void _openScheduledMessages(String chatTitle) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ScheduledMessagesScreen(
+          repository: widget.repository,
+          chatId: widget.chatId,
+          chatTitle: chatTitle,
+        ),
+      ),
+    );
   }
 
   Future<void> _handleStickerSend(StickerItem sticker) async {
@@ -1374,221 +1426,356 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                           radius: 13,
                                         ),
                                 )
-                              : ListView.builder(
-                                  controller: _scrollController,
-                                  reverse: true,
-                                  scrollCacheExtent:
-                                      const ScrollCacheExtent.pixels(700),
-                                  keyboardDismissBehavior:
-                                      tweaks.hideKeyboardOnScroll
-                                          ? ScrollViewKeyboardDismissBehavior
-                                              .onDrag
-                                          : ScrollViewKeyboardDismissBehavior
-                                              .manual,
-                                  padding: EdgeInsets.fromLTRB(
-                                    8,
-                                    listTopPadding,
-                                    8,
-                                    listBottomPadding,
-                                  ),
-                                  itemCount: messages.length,
-                                  itemBuilder: (context, revIndex) {
-                                    final idx = messages.length - 1 - revIndex;
-                                    final msg = messages[idx];
-                                    final prevMsg =
-                                        idx > 0 ? messages[idx - 1] : null;
-                                    final nextMsg = idx + 1 < messages.length
-                                        ? messages[idx + 1]
-                                        : null;
-                                    final needsDateHeader = prevMsg == null ||
-                                        !_sameCalendarDay(
-                                          prevMsg.date,
-                                          msg.date,
-                                        );
-                                    final isLastInGroup = nextMsg == null ||
-                                        nextMsg.isService ||
-                                        nextMsg.outgoing != msg.outgoing ||
-                                        nextMsg.senderId != msg.senderId ||
-                                        !_sameCalendarDay(
-                                          msg.date,
-                                          nextMsg.date,
-                                        );
-
-                                    final isSelected =
-                                        _selectedMessageIds.contains(msg.id);
-                                    final isHighlighted =
-                                        _highlightedMessageId == msg.id;
-                                    final msgKey = _messageKeys.putIfAbsent(
-                                      msg.id,
-                                      GlobalKey.new,
-                                    );
-
-                                    if (!msg.isService && !msg.media.isNone) {
-                                      repo.requestMediaPreviewIfNeeded(
-                                        widget.chatId,
-                                        msg.id,
-                                        msg.media,
-                                      );
+                              : Builder(
+                                  builder: (context) {
+                                    // Collapse consecutive photo/video messages sharing a non-null groupedId
+                                    // into single Telegram-style media album mosaic entries.
+                                    final timeline = <List<ChatMessage>>[];
+                                    for (final m in messages) {
+                                      final isAlbumCandidate =
+                                          !m.isService &&
+                                          m.groupedId != null &&
+                                          (m.media.isPhoto || m.media.isVideo);
+                                      if (isAlbumCandidate &&
+                                          timeline.isNotEmpty &&
+                                          timeline.last.first.groupedId ==
+                                              m.groupedId &&
+                                          timeline.last.first.outgoing ==
+                                              m.outgoing &&
+                                          timeline.last.length < 10) {
+                                        timeline.last.add(m);
+                                      } else {
+                                        timeline.add([m]);
+                                      }
                                     }
 
-                                    Widget rowWidget = KeyedSubtree(
-                                      key: msgKey,
-                                      child: RepaintBoundary(
-                                        child: msg.isService
-                                            ? _ServicePill(
-                                                text: msg.text,
-                                                colors: colors,
-                                                glassEnabled: glass,
-                                              )
-                                            : _IosMessageRow(
-                                                message: msg,
-                                                showSender: !msg.outgoing &&
-                                                    dialog?.peerKind !=
-                                                        PeerKind.user &&
-                                                    msg.senderName.isNotEmpty &&
-                                                    (prevMsg == null ||
-                                                        prevMsg.senderId !=
-                                                            msg.senderId ||
-                                                        prevMsg.isService ||
-                                                        needsDateHeader),
-                                                showTail: isLastInGroup &&
-                                                    !tweaks.disableBubbleTails,
-                                                selectMode: _selectMode,
-                                                selected: isSelected,
-                                                highlighted: isHighlighted,
-                                                timeText: _formatClock(
-                                                  msg.date,
-                                                  settings.use24hTime,
-                                                  tweaks.showSecondsInTime,
-                                                ),
-                                                fontSize:
-                                                    settings.messageFontSize,
-                                                cornerRadius:
-                                                    settings.bubbleCornerRadius,
-                                                allowJumbo: settings.largeEmoji,
-                                                stickerSize: tweaks.stickerSize,
-                                                hideTimeOnSticker:
-                                                    tweaks.hideTimeOnSticker,
-                                                translatedText:
-                                                    _translationsByMsgId[msg.id],
-                                                colors: colors,
-                                                onTap: _selectMode
-                                                    ? () {
-                                                        setState(() {
-                                                          if (!_selectedMessageIds
-                                                              .add(msg.id)) {
-                                                            _selectedMessageIds
-                                                                .remove(msg.id);
-                                                          }
-                                                        });
-                                                      }
-                                                    : null,
-                                                onTapReply:
-                                                    msg.replyToId != null
-                                                        ? () => _jumpToMessage(
-                                                              msg.replyToId!,
-                                                            )
-                                                        : null,
-                                                onLongPress: () =>
-                                                    _showIosContextMenu(msg),
-                                                onDoubleTap: () =>
-                                                    _handleDoubleTap(msg),
-                                                onOpenMedia: () =>
-                                                    _openMediaViewer(msg),
-                                                onDownloadMedia: () => repo
-                                                    .downloadMedia(
-                                                      widget.chatId,
-                                                      msg.id,
-                                                    ),
-                                                onVotePoll: (opts) => repo
-                                                    .votePoll(
-                                                      widget.chatId,
-                                                      msg.id,
-                                                      opts,
-                                                    ),
-                                                onPressInlineButton: (data) =>
-                                                    repo.pressInlineButton(
-                                                      widget.chatId,
-                                                      msg.id,
-                                                      data,
-                                                    ),
-                                                onTapCommand: (tok) {
-                                                  if (tok.startsWith('/')) {
-                                                    repo.sendText(
-                                                      widget.chatId,
-                                                      tok,
-                                                      topicId: widget.topicId,
-                                                    );
-                                                  } else if (tok
-                                                      .startsWith('@')) {
-                                                    Clipboard.setData(
-                                                      ClipboardData(text: tok),
-                                                    );
-                                                    ScaffoldMessenger.of(
-                                                      context,
-                                                    ).showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(
-                                                          'Copied $tok',
-                                                        ),
-                                                      ),
-                                                    );
-                                                  }
-                                                },
-                                              ),
+                                    return ListView.builder(
+                                      controller: _scrollController,
+                                      reverse: true,
+                                      scrollCacheExtent:
+                                          const ScrollCacheExtent.pixels(700),
+                                      keyboardDismissBehavior:
+                                          tweaks.hideKeyboardOnScroll
+                                              ? ScrollViewKeyboardDismissBehavior
+                                                  .onDrag
+                                              : ScrollViewKeyboardDismissBehavior
+                                                  .manual,
+                                      padding: EdgeInsets.fromLTRB(
+                                        8,
+                                        listTopPadding,
+                                        8,
+                                        listBottomPadding,
                                       ),
-                                    );
+                                      itemCount: timeline.length,
+                                      itemBuilder: (context, revIndex) {
+                                        final idx =
+                                            timeline.length - 1 - revIndex;
+                                        final group = timeline[idx];
+                                        final msg = group.first;
+                                        final prevMsg = idx > 0
+                                            ? timeline[idx - 1].last
+                                            : null;
+                                        final nextMsg = idx + 1 < timeline.length
+                                            ? timeline[idx + 1].first
+                                            : null;
+                                        final needsDateHeader =
+                                            prevMsg == null ||
+                                            !_sameCalendarDay(
+                                              prevMsg.date,
+                                              msg.date,
+                                            );
+                                        final isLastInGroup = nextMsg == null ||
+                                            nextMsg.isService ||
+                                            nextMsg.outgoing != msg.outgoing ||
+                                            nextMsg.senderId != msg.senderId ||
+                                            !_sameCalendarDay(
+                                              msg.date,
+                                              nextMsg.date,
+                                            );
 
-                                    if (!msg.isService &&
-                                        !_selectMode &&
-                                        tweaks.swipeToReply) {
-                                      rowWidget = Dismissible(
-                                        key: ValueKey('msg-swipe-${msg.id}'),
-                                        direction: DismissDirection.endToStart,
-                                        background: const SizedBox.shrink(),
-                                        secondaryBackground: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: Padding(
-                                            padding: const EdgeInsets.only(
-                                              right: 18,
-                                            ),
-                                            child: LiquidGlassSurface(
-                                              enabled: glass,
-                                              borderRadius:
-                                                  BorderRadius.circular(18),
-                                              padding: const EdgeInsets.all(8),
-                                              child: const Icon(
-                                                CupertinoIcons.reply,
-                                                size: 16,
-                                                color: Colors.white,
+                                        final isSelected =
+                                            _selectedMessageIds.contains(msg.id);
+                                        final isHighlighted = group.any(
+                                          (m) => m.id == _highlightedMessageId,
+                                        );
+                                        final msgKey = _messageKeys.putIfAbsent(
+                                          msg.id,
+                                          GlobalKey.new,
+                                        );
+
+                                        for (final gm in group) {
+                                          if (!gm.isService &&
+                                              !gm.media.isNone) {
+                                            repo.requestMediaPreviewIfNeeded(
+                                              widget.chatId,
+                                              gm.id,
+                                              gm.media,
+                                            );
+                                          }
+                                          final ceIds = gm.entities
+                                              .where(
+                                                (e) =>
+                                                    e.customEmojiId != null,
+                                              )
+                                              .map((e) => e.customEmojiId!);
+                                          if (ceIds.isNotEmpty) {
+                                            repo.requestCustomEmojis(ceIds);
+                                          }
+                                        }
+
+                                        Widget rowWidget;
+                                        if (group.length > 1) {
+                                          final outgoing = msg.outgoing;
+                                          final bubbleColor = outgoing
+                                              ? colors.bubbleOutgoing
+                                              : colors.bubbleIncoming;
+                                          final textColor = outgoing
+                                              ? colors.bubbleTextOutgoing
+                                              : colors.bubbleTextIncoming;
+                                          rowWidget = KeyedSubtree(
+                                            key: msgKey,
+                                            child: RepaintBoundary(
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 6,
+                                                  vertical: 3,
+                                                ),
+                                                child: Align(
+                                                  alignment: outgoing
+                                                      ? Alignment.centerRight
+                                                      : Alignment.centerLeft,
+                                                  child: MediaAlbumBubble(
+                                                    messages: group,
+                                                    outgoing: outgoing,
+                                                    bubbleColor: bubbleColor,
+                                                    textColor: textColor,
+                                                    cornerRadius: settings
+                                                        .bubbleCornerRadius,
+                                                    fontSize:
+                                                        settings.messageFontSize,
+                                                    timeLabel: _formatClock(
+                                                      group.last.date,
+                                                      settings.use24hTime,
+                                                      tweaks.showSecondsInTime,
+                                                    ),
+                                                    isDark:
+                                                        theme.brightness ==
+                                                        Brightness.dark,
+                                                    onTapItem: _openMediaViewer,
+                                                    onLongPress: () =>
+                                                        _showIosContextMenu(
+                                                      group.first,
+                                                    ),
+                                                    onRequestMedia: (m) => repo
+                                                        .requestMediaPreviewIfNeeded(
+                                                      widget.chatId,
+                                                      m.id,
+                                                      m.media,
+                                                    ),
+                                                    customEmojiLookup:
+                                                        repo.customEmojiFor,
+                                                    onTapCommandOrMention:
+                                                        (tok) {
+                                                      if (tok.startsWith('/')) {
+                                                        repo.sendText(
+                                                          widget.chatId,
+                                                          tok,
+                                                          topicId:
+                                                              widget.topicId,
+                                                        );
+                                                      }
+                                                    },
+                                                  ),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ),
-                                        confirmDismiss: (_) async {
-                                          HapticFeedback.selectionClick();
-                                          setState(() {
-                                            _editingMessage = null;
-                                            _replyingTo = msg;
-                                          });
-                                          _composerFocus.requestFocus();
-                                          return false;
-                                        },
-                                        child: rowWidget,
-                                      );
-                                    }
+                                          );
+                                        } else {
+                                          rowWidget = KeyedSubtree(
+                                            key: msgKey,
+                                            child: RepaintBoundary(
+                                              child: msg.isService
+                                                  ? _ServicePill(
+                                                      text: msg.text,
+                                                      colors: colors,
+                                                      glassEnabled: glass,
+                                                    )
+                                                  : _IosMessageRow(
+                                                      message: msg,
+                                                      showSender: !msg.outgoing &&
+                                                          dialog?.peerKind !=
+                                                              PeerKind.user &&
+                                                          msg.senderName
+                                                              .isNotEmpty &&
+                                                          (prevMsg == null ||
+                                                              prevMsg.senderId !=
+                                                                  msg.senderId ||
+                                                              prevMsg
+                                                                  .isService ||
+                                                              needsDateHeader),
+                                                      showTail: isLastInGroup &&
+                                                          !tweaks
+                                                              .disableBubbleTails,
+                                                      selectMode: _selectMode,
+                                                      selected: isSelected,
+                                                      highlighted:
+                                                          isHighlighted,
+                                                      timeText: _formatClock(
+                                                        msg.date,
+                                                        settings.use24hTime,
+                                                        tweaks
+                                                            .showSecondsInTime,
+                                                      ),
+                                                      fontSize: settings
+                                                          .messageFontSize,
+                                                      cornerRadius: settings
+                                                          .bubbleCornerRadius,
+                                                      allowJumbo:
+                                                          settings.largeEmoji,
+                                                      stickerSize:
+                                                          tweaks.stickerSize,
+                                                      hideTimeOnSticker: tweaks
+                                                          .hideTimeOnSticker,
+                                                      translatedText:
+                                                          _translationsByMsgId[
+                                                              msg.id],
+                                                      colors: colors,
+                                                      customEmojiLookup:
+                                                          repo.customEmojiFor,
+                                                      onTap: _selectMode
+                                                          ? () {
+                                                              setState(() {
+                                                                if (!_selectedMessageIds
+                                                                    .add(
+                                                                        msg.id)) {
+                                                                  _selectedMessageIds
+                                                                      .remove(
+                                                                          msg.id);
+                                                                }
+                                                              });
+                                                            }
+                                                          : null,
+                                                      onTapReply:
+                                                          msg.replyToId != null
+                                                              ? () =>
+                                                                  _jumpToMessage(
+                                                                    msg.replyToId!,
+                                                                  )
+                                                              : null,
+                                                      onLongPress: () =>
+                                                          _showIosContextMenu(
+                                                              msg),
+                                                      onDoubleTap: () =>
+                                                          _handleDoubleTap(msg),
+                                                      onOpenMedia: () =>
+                                                          _openMediaViewer(msg),
+                                                      onDownloadMedia: () =>
+                                                          repo.downloadMedia(
+                                                            widget.chatId,
+                                                            msg.id,
+                                                          ),
+                                                      onVotePoll: (opts) =>
+                                                          repo.votePoll(
+                                                            widget.chatId,
+                                                            msg.id,
+                                                            opts,
+                                                          ),
+                                                      onPressInlineButton:
+                                                          (data) => repo
+                                                              .pressInlineButton(
+                                                                widget.chatId,
+                                                                msg.id,
+                                                                data,
+                                                              ),
+                                                      onTapCommand: (tok) {
+                                                        if (tok
+                                                            .startsWith('/')) {
+                                                          repo.sendText(
+                                                            widget.chatId,
+                                                            tok,
+                                                            topicId:
+                                                                widget.topicId,
+                                                          );
+                                                        } else if (tok
+                                                            .startsWith('@')) {
+                                                          Clipboard.setData(
+                                                            ClipboardData(
+                                                              text: tok,
+                                                            ),
+                                                          );
+                                                          ScaffoldMessenger.of(
+                                                            context,
+                                                          ).showSnackBar(
+                                                            SnackBar(
+                                                              content: Text(
+                                                                'Copied $tok',
+                                                              ),
+                                                            ),
+                                                          );
+                                                        }
+                                                      },
+                                                    ),
+                                            ),
+                                          );
+                                        }
 
-                                    if (!needsDateHeader) return rowWidget;
-                                    return Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _ServicePill(
-                                          text: _formatDatePill(msg.date),
-                                          colors: colors,
-                                          glassEnabled: glass,
-                                        ),
-                                        rowWidget,
-                                      ],
+                                        if (!msg.isService &&
+                                            !_selectMode &&
+                                            tweaks.swipeToReply) {
+                                          rowWidget = Dismissible(
+                                            key: ValueKey(
+                                              'msg-swipe-${msg.id}',
+                                            ),
+                                            direction:
+                                                DismissDirection.endToStart,
+                                            background: const SizedBox.shrink(),
+                                            secondaryBackground: Align(
+                                              alignment: Alignment.centerRight,
+                                              child: Padding(
+                                                padding: const EdgeInsets.only(
+                                                  right: 18,
+                                                ),
+                                                child: LiquidGlassSurface(
+                                                  enabled: glass,
+                                                  borderRadius:
+                                                      BorderRadius.circular(18),
+                                                  padding:
+                                                      const EdgeInsets.all(8),
+                                                  child: const Icon(
+                                                    CupertinoIcons.reply,
+                                                    size: 16,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            confirmDismiss: (_) async {
+                                              HapticFeedback.selectionClick();
+                                              setState(() {
+                                                _editingMessage = null;
+                                                _replyingTo = msg;
+                                              });
+                                              _composerFocus.requestFocus();
+                                              return false;
+                                            },
+                                            child: rowWidget,
+                                          );
+                                        }
+
+                                        if (!needsDateHeader) return rowWidget;
+                                        return Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _ServicePill(
+                                              text: _formatDatePill(msg.date),
+                                              colors: colors,
+                                              glassEnabled: glass,
+                                            ),
+                                            rowWidget,
+                                          ],
+                                        );
+                                      },
                                     );
                                   },
                                 ),
@@ -1934,6 +2121,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                               );
                                             case 'pinned_list':
                                               _openPinnedList(headerTitle);
+                                            case 'scheduled':
+                                              _openScheduledMessages(
+                                                headerTitle,
+                                              );
                                             case 'video_call':
                                               CallScreen.launch(
                                                 context,
@@ -1992,6 +2183,19 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                                 ),
                                                 SizedBox(width: 10),
                                                 Text('Pinned Messages'),
+                                              ],
+                                            ),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'scheduled',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  CupertinoIcons.calendar_today,
+                                                  size: 18,
+                                                ),
+                                                SizedBox(width: 10),
+                                                Text('Scheduled Messages'),
                                               ],
                                             ),
                                           ),
@@ -2521,7 +2725,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     ),
                     GestureDetector(
                       onLongPress: hasText
-                          ? null
+                          ? _showSendOptionsMenu
                           : () {
                               HapticFeedback.selectionClick();
                               setState(() => _videoNoteMode = !_videoNoteMode);
@@ -2664,6 +2868,7 @@ class _IosMessageRow extends StatelessWidget {
     this.hideTimeOnSticker = false,
     this.translatedText,
     required this.colors,
+    this.customEmojiLookup,
     this.onTap,
     this.onTapReply,
     required this.onLongPress,
@@ -2689,6 +2894,7 @@ class _IosMessageRow extends StatelessWidget {
   final bool hideTimeOnSticker;
   final String? translatedText;
   final TeleFastColors colors;
+  final CustomEmojiAsset? Function(int docId)? customEmojiLookup;
   final VoidCallback? onTap;
   final VoidCallback? onTapReply;
   final VoidCallback onLongPress;
@@ -2735,18 +2941,21 @@ class _IosMessageRow extends StatelessWidget {
 
     Widget bubble;
 
-    if (message.media.isSticker && hasLocalMedia) {
+    if (message.media.isSticker &&
+        (hasLocalMedia || FileExistenceCache.exists(message.media.animPath))) {
       bubble = Padding(
         padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
         child: Column(
           crossAxisAlignment:
               outgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
-            Image.file(
-              File(mediaPath!),
-              width: stickerSize,
-              height: stickerSize,
-              fit: BoxFit.contain,
+            AnimatedStickerWidget(
+              size: stickerSize,
+              emoji: message.media.emoji ?? '😊',
+              pngPath: mediaPath,
+              animPath: message.media.animPath,
+              isAnimated: message.media.isAnimated,
+              isVideo: message.media.isVideoSticker,
             ),
             if (!hideTimeOnSticker)
               Container(
@@ -3378,6 +3587,7 @@ class _IosMessageRow extends StatelessWidget {
                             textColor: textColor,
                             outgoing: outgoing,
                             trailingSpacerWidth: metaWidth,
+                            customEmojiLookup: customEmojiLookup,
                             onTapCommandOrMention: onTapCommand,
                           ),
                           Positioned(
@@ -3427,6 +3637,7 @@ class _IosMessageRow extends StatelessWidget {
                         fontSize: fontSize,
                         textColor: textColor,
                         outgoing: outgoing,
+                        customEmojiLookup: customEmojiLookup,
                         onTapCommandOrMention: onTapCommand,
                       ),
               if (translatedText != null && translatedText!.isNotEmpty) ...[

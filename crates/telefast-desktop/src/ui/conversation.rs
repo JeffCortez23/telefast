@@ -2144,6 +2144,39 @@ fn show_composer(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64) -> (Rect, boo
         if can_send && send_resp.clicked() {
             trigger_send = true;
         }
+        let mut send_silent = false;
+        let mut schedule_in_secs: Option<i64> = None;
+        if can_send && app.editing_msg.is_none() {
+            send_resp.context_menu(|ui| {
+                if ui.button("🔇 Send without sound").clicked() {
+                    send_silent = true;
+                    ui.close();
+                }
+                if ui.button("🕒 Schedule in 1 hour").clicked() {
+                    schedule_in_secs = Some(3600);
+                    ui.close();
+                }
+                if ui.button("📅 Schedule in 24 hours").clicked() {
+                    schedule_in_secs = Some(86400);
+                    ui.close();
+                }
+            });
+        }
+        if send_silent || schedule_in_secs.is_some() {
+            let text = std::mem::take(&mut app.composer_text);
+            let reply_to = app.replying_to.take().map(|m| m.id);
+            let sched = schedule_in_secs
+                .map(|delta| (jiff::Timestamp::now().as_second() + delta) as i32);
+            app.send_cmd(BackendCommand::SendText {
+                chat_id,
+                topic_id: app.active_topic_id,
+                text,
+                reply_to,
+                silent: send_silent,
+                schedule_date: sched,
+            });
+            app.stick_to_bottom = true;
+        }
     });
 
     if trigger_send {
@@ -2161,6 +2194,8 @@ fn show_composer(app: &mut TeleFastApp, ui: &mut Ui, chat_id: i64) -> (Rect, boo
                 topic_id: app.active_topic_id,
                 text,
                 reply_to,
+                silent: false,
+                schedule_date: None,
             });
             app.stick_to_bottom = true;
         }

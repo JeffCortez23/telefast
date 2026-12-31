@@ -437,6 +437,8 @@ pub struct TextEntity {
     pub length: usize,
     #[serde(default)]
     pub url: Option<String>,
+    #[serde(default)]
+    pub custom_emoji_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +491,8 @@ pub enum MediaKind {
         is_animated: bool,
         is_video: bool,
         local_path: Option<PathBuf>,
+        #[serde(default)]
+        anim_path: Option<PathBuf>,
     },
     Video {
         file_name: String,
@@ -579,6 +583,10 @@ pub struct ChatMessage {
     pub entities: Vec<TextEntity>,
     #[serde(default)]
     pub inline_keyboard: Vec<Vec<InlineButton>>,
+    #[serde(default)]
+    pub grouped_id: Option<i64>,
+    #[serde(default)]
+    pub scheduled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -590,6 +598,86 @@ pub struct StickerItem {
     pub is_animated: bool,
     pub is_video: bool,
     pub local_path: Option<PathBuf>,
+    #[serde(default)]
+    pub anim_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomEmojiAsset {
+    pub doc_id: i64,
+    pub png_path: Option<PathBuf>,
+    pub anim_path: Option<PathBuf>,
+    pub is_animated: bool,
+    pub is_video: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryItem {
+    pub id: i32,
+    pub peer_id: i64,
+    pub date: i64,
+    pub expire_date: i64,
+    pub caption: String,
+    pub is_video: bool,
+    pub duration_secs: u32,
+    pub media_path: Option<PathBuf>,
+    pub thumb_path: Option<PathBuf>,
+    pub seen: bool,
+    pub views_count: i32,
+    pub reactions_count: i32,
+    pub my_reaction: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerStoriesSummary {
+    pub peer_id: i64,
+    pub title: String,
+    pub avatar_path: Option<PathBuf>,
+    pub max_read_id: i32,
+    pub has_unread: bool,
+    pub stories: Vec<StoryItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSlot {
+    pub slot_id: u32,
+    pub user_id: i64,
+    pub name: String,
+    pub username: Option<String>,
+    pub phone: Option<String>,
+    pub avatar_path: Option<PathBuf>,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderEditRequest {
+    #[serde(default)]
+    pub id: Option<i32>,
+    pub title: String,
+    #[serde(default)]
+    pub emoticon: Option<String>,
+    #[serde(default)]
+    pub contacts: bool,
+    #[serde(default)]
+    pub non_contacts: bool,
+    #[serde(default)]
+    pub groups: bool,
+    #[serde(default)]
+    pub broadcasts: bool,
+    #[serde(default)]
+    pub bots: bool,
+    #[serde(default)]
+    pub exclude_muted: bool,
+    #[serde(default)]
+    pub exclude_read: bool,
+    #[serde(default)]
+    pub exclude_archived: bool,
+    #[serde(default)]
+    pub include_peer_ids: Vec<i64>,
+    #[serde(default)]
+    pub exclude_peer_ids: Vec<i64>,
+    #[serde(default)]
+    pub pinned_peer_ids: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -684,6 +772,10 @@ pub enum BackendCommand {
         topic_id: Option<i32>,
         text: String,
         reply_to: Option<i32>,
+        #[serde(default)]
+        silent: bool,
+        #[serde(default)]
+        schedule_date: Option<i32>,
     },
     SendAttachment {
         chat_id: i64,
@@ -691,6 +783,10 @@ pub enum BackendCommand {
         path: PathBuf,
         caption: String,
         reply_to: Option<i32>,
+        #[serde(default)]
+        silent: bool,
+        #[serde(default)]
+        schedule_date: Option<i32>,
     },
     SendVoiceNote {
         chat_id: i64,
@@ -725,6 +821,47 @@ pub enum BackendCommand {
         topic_id: Option<i32>,
         sticker: StickerItem,
         reply_to: Option<i32>,
+        #[serde(default)]
+        silent: bool,
+        #[serde(default)]
+        schedule_date: Option<i32>,
+    },
+    LoadScheduledMessages {
+        chat_id: i64,
+    },
+    DeleteScheduledMessages {
+        chat_id: i64,
+        msg_ids: Vec<i32>,
+    },
+    SendScheduledNow {
+        chat_id: i64,
+        msg_ids: Vec<i32>,
+    },
+    LoadCustomEmojis {
+        document_ids: Vec<i64>,
+    },
+    LoadAllStories,
+    ReadStories {
+        peer_id: i64,
+        max_id: i32,
+    },
+    DownloadStoryMedia {
+        peer_id: i64,
+        story_id: i32,
+    },
+    ReactStory {
+        peer_id: i64,
+        story_id: i32,
+        emoji: Option<String>,
+    },
+    SaveFolder(FolderEditRequest),
+    LoadAccounts,
+    SwitchAccount {
+        slot_id: u32,
+    },
+    AddAccount,
+    RemoveAccount {
+        slot_id: u32,
     },
     EditMessage {
         chat_id: i64,
@@ -933,6 +1070,29 @@ pub enum BackendEvent {
     StickerThumbReady {
         doc_id: i64,
         path: PathBuf,
+    },
+    StickerAnimReady {
+        doc_id: i64,
+        path: PathBuf,
+        is_video: bool,
+    },
+    CustomEmojisLoaded {
+        items: Vec<CustomEmojiAsset>,
+    },
+    ScheduledMessagesLoaded {
+        chat_id: i64,
+        messages: Vec<ChatMessage>,
+    },
+    StoriesLoaded(Vec<PeerStoriesSummary>),
+    StoryMediaReady {
+        peer_id: i64,
+        story_id: i32,
+        path: PathBuf,
+        is_video: bool,
+    },
+    AccountsUpdated {
+        accounts: Vec<AccountSlot>,
+        active_slot_id: u32,
     },
     PeerLinksLoaded {
         chat_id: i64,

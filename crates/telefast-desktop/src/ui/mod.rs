@@ -21,10 +21,10 @@ use crate::backend::dialogs::sort_dialogs;
 use crate::emoji;
 use crate::image_cache::ImageCache;
 use crate::model::{
-    AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, CallRecord,
-    ChatFolder, ChatMessage, ContactItem, DialogSummary, EmojiSet, EventSender, FontChoice,
-    ForumTopic, MediaKind, PeerKindTag, ReactionItem, SharedLink, StickerItem, StickerPack,
-    ThemeMode, UserSettings,
+    AccountInfo, AccountSlot, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent,
+    CallRecord, ChatFolder, ChatMessage, ContactItem, CustomEmojiAsset, DialogSummary, EmojiSet,
+    EventSender, FontChoice, ForumTopic, MediaKind, PeerKindTag, PeerStoriesSummary, ReactionItem,
+    SharedLink, StickerItem, StickerPack, ThemeMode, UserSettings,
 };
 use crate::paths::AppPaths;
 use crate::platform;
@@ -107,6 +107,11 @@ pub struct TeleFastApp {
     // Auth & account
     pub auth_state: AuthState,
     pub account: Option<AccountInfo>,
+    pub accounts: Vec<AccountSlot>,
+    pub active_slot_id: u32,
+    pub stories: Vec<PeerStoriesSummary>,
+    pub scheduled_messages: HashMap<i64, Vec<ChatMessage>>,
+    pub custom_emojis: HashMap<i64, CustomEmojiAsset>,
     pub login_phone: String,
     pub login_code: String,
     pub login_password: String,
@@ -241,6 +246,11 @@ impl TeleFastApp {
             paths,
             auth_state: AuthState::Connecting,
             account: None,
+            accounts: Vec::new(),
+            active_slot_id: 0,
+            stories: Vec::new(),
+            scheduled_messages: HashMap::new(),
+            custom_emojis: HashMap::new(),
             login_phone: String::new(),
             login_code: String::new(),
             login_password: String::new(),
@@ -954,6 +964,8 @@ impl TeleFastApp {
                         path,
                         caption,
                         reply_to,
+                        silent: false,
+                        schedule_date: None,
                     });
                 }
                 BackendEvent::FilePickedForSave {
@@ -975,6 +987,65 @@ impl TeleFastApp {
                 } => {
                     let msg = detail.unwrap_or_else(|| format!("{peer_title}: {phase}"));
                     self.show_toast(msg, phase == "Failed");
+                }
+                BackendEvent::StickerAnimReady { doc_id, path, .. } => {
+                    for msgs in self.messages.values_mut() {
+                        for m in msgs.iter_mut() {
+                            if let MediaKind::Sticker {
+                                doc_id: d,
+                                anim_path,
+                                ..
+                            } = &mut m.media
+                                && *d == doc_id
+                            {
+                                *anim_path = Some(path.clone());
+                            }
+                        }
+                    }
+                    for st in self
+                        .favorite_stickers
+                        .iter_mut()
+                        .chain(self.recent_stickers.iter_mut())
+                        .chain(self.sticker_packs.iter_mut().flat_map(|p| p.stickers.iter_mut()))
+                    {
+                        if st.doc_id == doc_id {
+                            st.anim_path = Some(path.clone());
+                        }
+                    }
+                }
+                BackendEvent::CustomEmojisLoaded { items } => {
+                    for item in items {
+                        self.custom_emojis.insert(item.doc_id, item);
+                    }
+                }
+                BackendEvent::ScheduledMessagesLoaded { chat_id, messages } => {
+                    self.scheduled_messages.insert(chat_id, messages);
+                }
+                BackendEvent::StoriesLoaded(stories) => {
+                    self.stories = stories;
+                }
+                BackendEvent::StoryMediaReady {
+                    peer_id,
+                    story_id,
+                    path,
+                    ..
+                } => {
+                    for group in &mut self.stories {
+                        if group.peer_id == peer_id {
+                            for item in &mut group.stories {
+                                if item.id == story_id {
+                                    item.media_path = Some(path.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                BackendEvent::AccountsUpdated {
+                    accounts,
+                    active_slot_id,
+                } => {
+                    self.accounts = accounts;
+                    self.active_slot_id = active_slot_id;
                 }
             }
         }

@@ -9,6 +9,7 @@ anyhow.workspace = true
 base64.workspace = true
 directories.workspace = true
 dotenvy.workspace = true
+flate2.workspace = true
 grammers-client.workspace = true
 grammers-session.workspace = true
 grammers-tl-types.workspace = true

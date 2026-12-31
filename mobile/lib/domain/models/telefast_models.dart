@@ -745,12 +745,14 @@ class TextEntity {
     required this.offset,
     required this.length,
     this.url,
+    this.customEmojiId,
   });
 
   final String kind;
   final int offset;
   final int length;
   final String? url;
+  final int? customEmojiId;
 
   factory TextEntity.fromJson(Map<String, dynamic> json) {
     return TextEntity(
@@ -758,6 +760,7 @@ class TextEntity {
       offset: (json['offset'] as num?)?.toInt() ?? 0,
       length: (json['length'] as num?)?.toInt() ?? 0,
       url: json['url'] as String?,
+      customEmojiId: (json['custom_emoji_id'] as num?)?.toInt(),
     );
   }
 }
@@ -847,11 +850,15 @@ class BotCallbackNotice {
 class MessageMedia {
   const MessageMedia({
     required this.kind,
+    this.docId,
     this.localPath,
+    this.animPath,
     this.thumbPath,
     this.fileName,
     this.mimeType,
     this.emoji,
+    this.isAnimated = false,
+    this.isVideoSticker = false,
     this.width,
     this.height,
     this.sizeBytes,
@@ -878,11 +885,15 @@ class MessageMedia {
   });
 
   final String kind;
+  final int? docId;
   final String? localPath;
+  final String? animPath;
   final String? thumbPath;
   final String? fileName;
   final String? mimeType;
   final String? emoji;
+  final bool isAnimated;
+  final bool isVideoSticker;
   final int? width;
   final int? height;
   final int? sizeBytes;
@@ -924,17 +935,22 @@ class MessageMedia {
 
   MessageMedia copyWith({
     String? localPath,
+    String? animPath,
     String? thumbPath,
     int? width,
     int? height,
   }) {
     return MessageMedia(
       kind: kind,
+      docId: docId,
       localPath: localPath ?? this.localPath,
+      animPath: animPath ?? this.animPath,
       thumbPath: thumbPath ?? this.thumbPath,
       fileName: fileName,
       mimeType: mimeType,
       emoji: emoji,
+      isAnimated: isAnimated,
+      isVideoSticker: isVideoSticker,
       width: width ?? this.width,
       height: height ?? this.height,
       sizeBytes: sizeBytes,
@@ -978,11 +994,15 @@ class MessageMedia {
       final lonE6 = (data['lon_e6'] as num?)?.toInt();
       return MessageMedia(
         kind: kind,
+        docId: (data['doc_id'] as num?)?.toInt(),
         localPath: data['local_path'] as String?,
+        animPath: data['anim_path'] as String?,
         thumbPath: data['thumb_path'] as String?,
         fileName: data['file_name'] as String?,
         mimeType: data['mime_type'] as String?,
         emoji: data['emoji'] as String?,
+        isAnimated: (data['is_animated'] as bool?) ?? false,
+        isVideoSticker: (data['is_video'] as bool?) ?? false,
         width: (data['width'] as num?)?.toInt(),
         height: (data['height'] as num?)?.toInt(),
         sizeBytes: (data['size_bytes'] as num?)?.toInt(),
@@ -1058,6 +1078,8 @@ class ChatMessage {
     this.views,
     this.entities = const [],
     this.inlineKeyboard = const [],
+    this.groupedId,
+    this.scheduled = false,
   });
 
   final int id;
@@ -1079,6 +1101,8 @@ class ChatMessage {
   final int? views;
   final List<TextEntity> entities;
   final List<List<InlineButton>> inlineKeyboard;
+  final int? groupedId;
+  final bool scheduled;
 
   ChatMessage copyWith({MessageMedia? media, bool? pinned}) {
     return ChatMessage(
@@ -1101,6 +1125,8 @@ class ChatMessage {
       views: views,
       entities: entities,
       inlineKeyboard: inlineKeyboard,
+      groupedId: groupedId,
+      scheduled: scheduled,
     );
   }
 
@@ -1142,6 +1168,8 @@ class ChatMessage {
           )
           .where((row) => row.isNotEmpty)
           .toList(),
+      groupedId: (json['grouped_id'] as num?)?.toInt(),
+      scheduled: (json['scheduled'] as bool?) ?? false,
     );
   }
 }
@@ -1155,6 +1183,7 @@ class StickerItem {
     required this.isAnimated,
     required this.isVideo,
     this.localPath,
+    this.animPath,
   });
 
   final int docId;
@@ -1164,8 +1193,9 @@ class StickerItem {
   final bool isAnimated;
   final bool isVideo;
   final String? localPath;
+  final String? animPath;
 
-  StickerItem copyWith({String? localPath}) {
+  StickerItem copyWith({String? localPath, String? animPath}) {
     return StickerItem(
       docId: docId,
       accessHash: accessHash,
@@ -1174,6 +1204,7 @@ class StickerItem {
       isAnimated: isAnimated,
       isVideo: isVideo,
       localPath: localPath ?? this.localPath,
+      animPath: animPath ?? this.animPath,
     );
   }
 
@@ -1185,6 +1216,7 @@ class StickerItem {
         'is_animated': isAnimated,
         'is_video': isVideo,
         'local_path': localPath,
+        'anim_path': animPath,
       };
 
   factory StickerItem.fromJson(Map<String, dynamic> json) {
@@ -1197,8 +1229,239 @@ class StickerItem {
       isAnimated: (json['is_animated'] as bool?) ?? false,
       isVideo: (json['is_video'] as bool?) ?? false,
       localPath: json['local_path'] as String?,
+      animPath: json['anim_path'] as String?,
     );
   }
+}
+
+class CustomEmojiAsset {
+  const CustomEmojiAsset({
+    required this.docId,
+    this.pngPath,
+    this.animPath,
+    this.isAnimated = false,
+    this.isVideo = false,
+  });
+
+  final int docId;
+  final String? pngPath;
+  final String? animPath;
+  final bool isAnimated;
+  final bool isVideo;
+
+  factory CustomEmojiAsset.fromJson(Map<String, dynamic> json) {
+    return CustomEmojiAsset(
+      docId: (json['doc_id'] as num?)?.toInt() ?? 0,
+      pngPath: json['png_path'] as String?,
+      animPath: json['anim_path'] as String?,
+      isAnimated: (json['is_animated'] as bool?) ?? false,
+      isVideo: (json['is_video'] as bool?) ?? false,
+    );
+  }
+}
+
+class StoryItem {
+  const StoryItem({
+    required this.id,
+    required this.peerId,
+    required this.date,
+    required this.expireDate,
+    required this.caption,
+    required this.isVideo,
+    required this.durationSecs,
+    this.mediaPath,
+    this.thumbPath,
+    required this.seen,
+    required this.viewsCount,
+    required this.reactionsCount,
+    this.myReaction,
+  });
+
+  final int id;
+  final int peerId;
+  final int date;
+  final int expireDate;
+  final String caption;
+  final bool isVideo;
+  final int durationSecs;
+  final String? mediaPath;
+  final String? thumbPath;
+  final bool seen;
+  final int viewsCount;
+  final int reactionsCount;
+  final String? myReaction;
+
+  StoryItem copyWith({
+    String? mediaPath,
+    bool? seen,
+    String? myReaction,
+    bool clearMyReaction = false,
+  }) {
+    return StoryItem(
+      id: id,
+      peerId: peerId,
+      date: date,
+      expireDate: expireDate,
+      caption: caption,
+      isVideo: isVideo,
+      durationSecs: durationSecs,
+      mediaPath: mediaPath ?? this.mediaPath,
+      thumbPath: thumbPath,
+      seen: seen ?? this.seen,
+      viewsCount: viewsCount,
+      reactionsCount: reactionsCount,
+      myReaction: clearMyReaction ? null : (myReaction ?? this.myReaction),
+    );
+  }
+
+  factory StoryItem.fromJson(Map<String, dynamic> json) {
+    return StoryItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      peerId: (json['peer_id'] as num?)?.toInt() ?? 0,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      expireDate: (json['expire_date'] as num?)?.toInt() ?? 0,
+      caption: (json['caption'] as String?) ?? '',
+      isVideo: (json['is_video'] as bool?) ?? false,
+      durationSecs: (json['duration_secs'] as num?)?.toInt() ?? 0,
+      mediaPath: json['media_path'] as String?,
+      thumbPath: json['thumb_path'] as String?,
+      seen: (json['seen'] as bool?) ?? false,
+      viewsCount: (json['views_count'] as num?)?.toInt() ?? 0,
+      reactionsCount: (json['reactions_count'] as num?)?.toInt() ?? 0,
+      myReaction: json['my_reaction'] as String?,
+    );
+  }
+}
+
+class PeerStoriesSummary {
+  const PeerStoriesSummary({
+    required this.peerId,
+    required this.title,
+    this.avatarPath,
+    required this.maxReadId,
+    required this.hasUnread,
+    required this.stories,
+  });
+
+  final int peerId;
+  final String title;
+  final String? avatarPath;
+  final int maxReadId;
+  final bool hasUnread;
+  final List<StoryItem> stories;
+
+  PeerStoriesSummary copyWith({
+    String? avatarPath,
+    int? maxReadId,
+    bool? hasUnread,
+    List<StoryItem>? stories,
+  }) {
+    return PeerStoriesSummary(
+      peerId: peerId,
+      title: title,
+      avatarPath: avatarPath ?? this.avatarPath,
+      maxReadId: maxReadId ?? this.maxReadId,
+      hasUnread: hasUnread ?? this.hasUnread,
+      stories: stories ?? this.stories,
+    );
+  }
+
+  factory PeerStoriesSummary.fromJson(Map<String, dynamic> json) {
+    return PeerStoriesSummary(
+      peerId: (json['peer_id'] as num?)?.toInt() ?? 0,
+      title: (json['title'] as String?) ?? 'Story',
+      avatarPath: json['avatar_path'] as String?,
+      maxReadId: (json['max_read_id'] as num?)?.toInt() ?? 0,
+      hasUnread: (json['has_unread'] as bool?) ?? false,
+      stories: (json['stories'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(StoryItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class AccountSlot {
+  const AccountSlot({
+    required this.slotId,
+    required this.userId,
+    required this.name,
+    this.username,
+    this.phone,
+    this.avatarPath,
+    required this.active,
+  });
+
+  final int slotId;
+  final int userId;
+  final String name;
+  final String? username;
+  final String? phone;
+  final String? avatarPath;
+  final bool active;
+
+  factory AccountSlot.fromJson(Map<String, dynamic> json) {
+    return AccountSlot(
+      slotId: (json['slot_id'] as num?)?.toInt() ?? 0,
+      userId: (json['user_id'] as num?)?.toInt() ?? 0,
+      name: (json['name'] as String?) ?? 'Account',
+      username: json['username'] as String?,
+      phone: json['phone'] as String?,
+      avatarPath: json['avatar_path'] as String?,
+      active: (json['active'] as bool?) ?? false,
+    );
+  }
+}
+
+class FolderEditRequest {
+  const FolderEditRequest({
+    this.id,
+    required this.title,
+    this.emoticon,
+    this.contacts = false,
+    this.nonContacts = false,
+    this.groups = false,
+    this.broadcasts = false,
+    this.bots = false,
+    this.excludeMuted = false,
+    this.excludeRead = false,
+    this.excludeArchived = false,
+    this.includePeerIds = const [],
+    this.excludePeerIds = const [],
+    this.pinnedPeerIds = const [],
+  });
+
+  final int? id;
+  final String title;
+  final String? emoticon;
+  final bool contacts;
+  final bool nonContacts;
+  final bool groups;
+  final bool broadcasts;
+  final bool bots;
+  final bool excludeMuted;
+  final bool excludeRead;
+  final bool excludeArchived;
+  final List<int> includePeerIds;
+  final List<int> excludePeerIds;
+  final List<int> pinnedPeerIds;
+
+  Map<String, dynamic> toRustJson() => {
+        'id': id,
+        'title': title,
+        'emoticon': emoticon,
+        'contacts': contacts,
+        'non_contacts': nonContacts,
+        'groups': groups,
+        'broadcasts': broadcasts,
+        'bots': bots,
+        'exclude_muted': excludeMuted,
+        'exclude_read': excludeRead,
+        'exclude_archived': excludeArchived,
+        'include_peer_ids': includePeerIds,
+        'exclude_peer_ids': excludePeerIds,
+        'pinned_peer_ids': pinnedPeerIds,
+      };
 }
 
 class StickerPack {

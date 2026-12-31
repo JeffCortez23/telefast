@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/telefast_repository.dart';
 import '../../../../domain/models/telefast_models.dart';
 import '../../../core/emoji_catalog.dart';
 import '../../../core/theme.dart';
+import 'animated_sticker_widget.dart';
 
 class EmojiStickerPicker extends StatefulWidget {
   const EmojiStickerPicker({
@@ -217,9 +216,6 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
             itemCount: activeStickers.length,
             itemBuilder: (context, i) {
               final sticker = activeStickers[i];
-              final path = sticker.localPath;
-              final hasFile =
-                  path != null && path.isNotEmpty && File(path).existsSync();
               return InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => widget.onStickerSelected(sticker),
@@ -229,14 +225,14 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
                     color: theme.scaffoldBackgroundColor.withValues(alpha: 0.4),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: hasFile
-                      ? Image.file(File(path), fit: BoxFit.contain)
-                      : Center(
-                          child: Text(
-                            sticker.emoji,
-                            style: const TextStyle(fontSize: 28),
-                          ),
-                        ),
+                  child: AnimatedStickerWidget(
+                    size: 64,
+                    emoji: sticker.emoji,
+                    pngPath: sticker.localPath,
+                    animPath: sticker.animPath,
+                    isAnimated: sticker.isAnimated,
+                    isVideo: sticker.isVideo,
+                  ),
                 ),
               );
             },

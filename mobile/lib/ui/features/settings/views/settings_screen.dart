@@ -14,6 +14,7 @@ import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../chats/views/drawer_modals.dart';
 import '../../conversation/views/conversation_screen.dart';
+import 'folder_editor_screen.dart';
 
 /// Authentic Telegram iOS Grouped Settings screen + TeleFast Power Tweaks.
 class SettingsScreen extends StatelessWidget {
@@ -294,6 +295,149 @@ class SettingsScreen extends StatelessWidget {
                     ],
                   ],
                   const SizedBox(height: 18),
+
+                  // Multi-Account Switcher Card
+                  if (repository.accounts.isNotEmpty) ...[
+                    _IosSettingsGroup(
+                      children: [
+                        for (final slot in repository.accounts) ...[
+                          InkWell(
+                            onTap: () {
+                              if (!slot.active) {
+                                HapticFeedback.mediumImpact();
+                                repository.switchAccount(slot.slotId);
+                              }
+                            },
+                            onLongPress: repository.accounts.length > 1
+                                ? () async {
+                                    final ok = await showCupertinoDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => CupertinoAlertDialog(
+                                        title: Text('Remove "${slot.name}"?'),
+                                        content: const Text(
+                                          'This removes the local session for this account slot.',
+                                        ),
+                                        actions: [
+                                          CupertinoDialogAction(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          CupertinoDialogAction(
+                                            isDestructiveAction: true,
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: const Text('Remove'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      repository.removeAccount(slot.slotId);
+                                    }
+                                  }
+                                : null,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                children: [
+                                  AvatarView(
+                                    peerId: slot.userId,
+                                    title: slot.name,
+                                    avatarPath: slot.avatarPath,
+                                    radius: 17,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          slot.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: slot.active
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                        if (slot.username != null &&
+                                            slot.username!.isNotEmpty)
+                                          Text(
+                                            '@${slot.username}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: colors.secondaryText,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (slot.active)
+                                    Icon(
+                                      CupertinoIcons.check_mark_circled_solid,
+                                      size: 20,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Divider(
+                            height: 0.5,
+                            indent: 56,
+                            color: colors.subtleBorder.withValues(alpha: 0.65),
+                          ),
+                        ],
+                        InkWell(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            repository.addAccount();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primary
+                                        .withValues(alpha: 0.14),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    CupertinoIcons.add,
+                                    size: 18,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  'Add Account',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
 
                   // Main 9-Row Settings Card matching reference `#05`
                   _IosSettingsGroup(
@@ -1537,6 +1681,30 @@ class ChatFoldersSettingsScreen extends StatelessWidget {
           title: 'Chat Folders',
           glassEnabled: repository.tweaks.transparentBars,
           children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          FolderEditorScreen(repository: repository),
+                    ),
+                  );
+                },
+                icon: const Icon(CupertinoIcons.add, size: 18),
+                label: const Text(
+                  'Create New Folder',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
             _GroupHeader('TELEGRAM FOLDERS (${folders.length})'),
             if (folders.isEmpty)
               Padding(
@@ -1553,6 +1721,16 @@ class ChatFoldersSettingsScreen extends StatelessWidget {
                 children: [
                   for (var i = 0; i < folders.length; i++) ...[
                     ListTile(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => FolderEditorScreen(
+                              repository: repository,
+                              existing: folders[i],
+                            ),
+                          ),
+                        );
+                      },
                       leading: CircleAvatar(
                         backgroundColor: Theme.of(context)
                             .colorScheme

@@ -4615,6 +4615,7 @@ dependencies = [
  "base64 0.22.1",
  "directories",
  "dotenvy",
+ "flate2",
  "grammers-client",
  "grammers-session",
  "grammers-tl-types",

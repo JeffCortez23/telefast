@@ -84,16 +84,49 @@ impl AppPaths {
         Ok(())
     }
 
-    /// Path to the persistent MTProto SQLite session file.
+    /// Path to the persistent MTProto SQLite session file for the default slot (0).
     #[must_use]
     pub fn session_file(&self) -> PathBuf {
-        self.data_dir.join("telefast.session")
+        self.session_file_for(0)
     }
 
-    /// Path to the local SQLite WAL archive (dialogs, folders, messages, settings).
+    /// Path to the persistent MTProto SQLite session file for a specific account slot.
+    /// Slot 0 uses the legacy `telefast.session` path so existing accounts migrate seamlessly.
+    #[must_use]
+    pub fn session_file_for(&self, slot_id: u32) -> PathBuf {
+        if slot_id == 0 {
+            self.data_dir.join("telefast.session")
+        } else {
+            self.account_dir(slot_id).join("telefast.session")
+        }
+    }
+
+    /// Path to the local SQLite WAL archive for the default slot (0).
     #[must_use]
     pub fn archive_db(&self) -> PathBuf {
-        self.data_dir.join("archive.db")
+        self.archive_db_for(0)
+    }
+
+    /// Path to the local SQLite WAL archive for a specific account slot.
+    #[must_use]
+    pub fn archive_db_for(&self, slot_id: u32) -> PathBuf {
+        if slot_id == 0 {
+            self.data_dir.join("archive.db")
+        } else {
+            self.account_dir(slot_id).join("archive.db")
+        }
+    }
+
+    /// Subdirectory storing an auxiliary account's session and archive database.
+    #[must_use]
+    pub fn account_dir(&self, slot_id: u32) -> PathBuf {
+        self.data_dir.join("accounts").join(format!("acc_{slot_id}"))
+    }
+
+    /// JSON registry tracking configured multi-account slots and the active slot ID.
+    #[must_use]
+    pub fn accounts_file(&self) -> PathBuf {
+        self.data_dir.join("accounts.json")
     }
 
     /// Cached avatar image path for a peer.
@@ -125,6 +158,33 @@ impl AppPaths {
     #[must_use]
     pub fn sticker_png_path(&self, doc_id: i64) -> PathBuf {
         self.stickers_dir.join(format!("st_{doc_id}.png"))
+    }
+
+    /// Cached decompressed Lottie JSON path for an animated `.tgs` sticker.
+    #[must_use]
+    pub fn sticker_lottie_path(&self, doc_id: i64) -> PathBuf {
+        self.stickers_dir.join(format!("st_{doc_id}.json"))
+    }
+
+    /// Cached WebM video path for a video sticker.
+    #[must_use]
+    pub fn sticker_video_path(&self, doc_id: i64) -> PathBuf {
+        self.stickers_dir.join(format!("st_{doc_id}.webm"))
+    }
+
+    /// Cached custom emoji asset path (`.png`, `.json`, or `.webm`) by document ID.
+    #[must_use]
+    pub fn custom_emoji_path(&self, doc_id: i64, ext: &str) -> PathBuf {
+        let clean = ext.trim_start_matches('.');
+        self.stickers_dir.join(format!("ce_{doc_id}.{clean}"))
+    }
+
+    /// Cached media path for a Telegram Story item (photo `.jpg` or video `.mp4`).
+    #[must_use]
+    pub fn story_media_path(&self, peer_id: i64, story_id: i32, ext: &str) -> PathBuf {
+        let clean = ext.trim_start_matches('.');
+        self.media_dir
+            .join(format!("story_{peer_id}_{story_id}.{clean}"))
     }
 
     /// Temporary raw sticker download path before decoding/conversion.

@@ -61,6 +61,12 @@ class TeleFastRepository extends ChangeNotifier {
   final Map<int, List<SharedLink>> _linksByChat = {};
   final Map<int, PeerFullInfo> _fullInfoByPeer = {};
   final Map<int, String> _draftsByChat = {};
+  final Map<int, CustomEmojiAsset> _customEmojis = {};
+  final Set<int> _requestedCustomEmojis = {};
+  final Map<int, List<ChatMessage>> _scheduledByChat = {};
+  final List<PeerStoriesSummary> _stories = [];
+  final List<AccountSlot> _accounts = [];
+  int _activeSlotId = 0;
   final Set<int> _requestedAvatars = {};
   final Set<String> _requestedPreviews = {};
 
@@ -136,6 +142,28 @@ class TeleFastRepository extends ChangeNotifier {
   Stream<BotCallbackNotice> get botCallbacks => _botCallbackController.stream;
 
   PeerFullInfo? peerFullInfoFor(int peerId) => _fullInfoByPeer[peerId];
+
+  CustomEmojiAsset? customEmojiFor(int docId) => _customEmojis[docId];
+
+  List<ChatMessage> scheduledMessagesFor(int chatId) =>
+      List.unmodifiable(_scheduledByChat[chatId] ?? const []);
+
+  List<PeerStoriesSummary> get stories => List.unmodifiable(_stories);
+
+  List<AccountSlot> get accounts => List.unmodifiable(_accounts);
+  int get activeSlotId => _activeSlotId;
+
+  void requestCustomEmojis(Iterable<int> docIds) {
+    final missing = <int>[];
+    for (final id in docIds) {
+      if (!_customEmojis.containsKey(id) && _requestedCustomEmojis.add(id)) {
+        missing.add(id);
+      }
+    }
+    if (missing.isNotEmpty) {
+      _safeSend('LoadCustomEmojis', {'document_ids': missing});
+    }
+  }
 
   void _scheduleNotify() {
     if (_disposed) return;
@@ -515,7 +543,14 @@ class TeleFastRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  void sendText(int chatId, String text, {int? replyTo, int? topicId}) {
+  void sendText(
+    int chatId,
+    String text, {
+    int? replyTo,
+    int? topicId,
+    bool silent = false,
+    int? scheduleDate,
+  }) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     _draftsByChat.remove(chatId);
@@ -524,6 +559,8 @@ class TeleFastRepository extends ChangeNotifier {
       'topic_id': topicId,
       'text': trimmed,
       'reply_to': replyTo,
+      'silent': silent,
+      'schedule_date': scheduleDate,
     });
     notifyListeners();
   }
@@ -534,6 +571,8 @@ class TeleFastRepository extends ChangeNotifier {
     String caption = '',
     int? replyTo,
     int? topicId,
+    bool silent = false,
+    int? scheduleDate,
   }) {
     _draftsByChat.remove(chatId);
     _safeSend('SendAttachment', {
@@ -542,6 +581,8 @@ class TeleFastRepository extends ChangeNotifier {
       'path': filePath,
       'caption': caption.trim(),
       'reply_to': replyTo,
+      'silent': silent,
+      'schedule_date': scheduleDate,
     });
     notifyListeners();
   }
@@ -627,13 +668,136 @@ class TeleFastRepository extends ChangeNotifier {
     StickerItem sticker, {
     int? replyTo,
     int? topicId,
+    bool silent = false,
+    int? scheduleDate,
   }) {
     _safeSend('SendSticker', {
       'chat_id': chatId,
       'topic_id': topicId,
       'sticker': sticker.toRustJson(),
       'reply_to': replyTo,
+      'silent': silent,
+      'schedule_date': scheduleDate,
     });
+  }
+
+  void loadScheduledMessages(int chatId) {
+    _safeSend('LoadScheduledMessages', {'chat_id': chatId});
+  }
+
+  void deleteScheduledMessages(int chatId, List<int> msgIds) {
+    if (msgIds.isEmpty) return;
+    _safeSend('DeleteScheduledMessages', {
+      'chat_id': chatId,
+      'msg_ids': msgIds,
+    });
+  }
+
+  void sendScheduledNow(int chatId, List<int> msgIds) {
+    if (msgIds.isEmpty) return;
+    _safeSend('SendScheduledNow', {
+      'chat_id': chatId,
+      'msg_ids': msgIds,
+    });
+  }
+
+  void loadAllStories() {
+    _safeSend('LoadAllStories');
+  }
+
+  void downloadStoryMedia(int peerId, int storyId) {
+    _safeSend('DownloadStoryMedia', {
+      'peer_id': peerId,
+      'story_id': storyId,
+    });
+  }
+
+  void readStories(int peerId, int maxId) {
+    final idx = _stories.indexWhere((s) => s.peerId == peerId);
+    if (idx >= 0) {
+      final group = _stories[idx];
+      final updatedItems = group.stories
+          .map((item) => item.id <= maxId ? item.copyWith(seen: true) : item)
+          .toList();
+      final anyUnread = updatedItems.any((item) => !item.seen);
+      _stories[idx] = group.copyWith(
+        maxReadId: maxId > group.maxReadId ? maxId : group.maxReadId,
+        hasUnread: anyUnread,
+        stories: updatedItems,
+      );
+      notifyListeners();
+    }
+    _safeSend('ReadStories', {'peer_id': peerId, 'max_id': maxId});
+  }
+
+  void reactStory(int peerId, int storyId, String? emoji) {
+    final idx = _stories.indexWhere((s) => s.peerId == peerId);
+    if (idx >= 0) {
+      final group = _stories[idx];
+      final updatedItems = group.stories.map((item) {
+        if (item.id == storyId) {
+          return item.copyWith(
+            myReaction: emoji,
+            clearMyReaction: emoji == null,
+          );
+        }
+        return item;
+      }).toList();
+      _stories[idx] = group.copyWith(stories: updatedItems);
+      notifyListeners();
+    }
+    _safeSend('ReactStory', {
+      'peer_id': peerId,
+      'story_id': storyId,
+      'emoji': emoji,
+    });
+  }
+
+  void saveFolder(FolderEditRequest req) {
+    _safeSend('SaveFolder', req.toRustJson());
+  }
+
+  void loadAccounts() {
+    _safeSend('LoadAccounts');
+  }
+
+  void switchAccount(int slotId) {
+    if (slotId == _activeSlotId) return;
+    _clearSessionStateForSwitch();
+    _safeSend('SwitchAccount', {'slot_id': slotId});
+    notifyListeners();
+  }
+
+  void addAccount() {
+    _clearSessionStateForSwitch();
+    _safeSend('AddAccount');
+    notifyListeners();
+  }
+
+  void removeAccount(int slotId) {
+    _safeSend('RemoveAccount', {'slot_id': slotId});
+  }
+
+  void _clearSessionStateForSwitch() {
+    _account = null;
+    _authState = const AuthConnecting();
+    _dialogs.clear();
+    _folders.clear();
+    _topicsByChat.clear();
+    _messagesByThread.clear();
+    _hasMoreByThread.clear();
+    _pinnedByChat.clear();
+    _pinnedListByChat.clear();
+    _linksByChat.clear();
+    _fullInfoByPeer.clear();
+    _scheduledByChat.clear();
+    _stories.clear();
+    _contacts.clear();
+    _calls.clear();
+    _sessions.clear();
+    _activeChatId = null;
+    _requestedAvatars.clear();
+    _requestedPreviews.clear();
   }
 
   void editMessage(int chatId, int msgId, String newText) {
@@ -1175,6 +1339,12 @@ class TeleFastRepository extends ChangeNotifier {
             changed = true;
           }
         }
+        for (var i = 0; i < _stories.length; i++) {
+          if (_stories[i].peerId == peerId) {
+            _stories[i] = _stories[i].copyWith(avatarPath: path);
+            changed = true;
+          }
+        }
         if (_account != null && _account!.id == peerId) {
           _account = AccountInfo(
             id: _account!.id,
@@ -1265,6 +1435,7 @@ class TeleFastRepository extends ChangeNotifier {
         final map = data as Map<String, dynamic>;
         final docId = (map['doc_id'] as num).toInt();
         final path = (map['path'] as String?) ?? '';
+        FileExistenceCache.markExists(path);
         var changed = false;
         for (var i = 0; i < _favoriteStickers.length; i++) {
           if (_favoriteStickers[i].docId == docId) {
@@ -1294,6 +1465,130 @@ class TeleFastRepository extends ChangeNotifier {
           }
         }
         if (changed) _scheduleNotify();
+
+      case 'StickerAnimReady':
+        final map = data as Map<String, dynamic>;
+        final docId = (map['doc_id'] as num).toInt();
+        final path = (map['path'] as String?) ?? '';
+        FileExistenceCache.markExists(path);
+        var changed = false;
+        for (final entry in _messagesByThread.entries) {
+          for (var i = 0; i < entry.value.length; i++) {
+            final m = entry.value[i];
+            if (m.media.isSticker && m.media.docId == docId) {
+              entry.value[i] = m.copyWith(
+                media: m.media.copyWith(animPath: path),
+              );
+              changed = true;
+            }
+          }
+        }
+        for (var i = 0; i < _favoriteStickers.length; i++) {
+          if (_favoriteStickers[i].docId == docId) {
+            _favoriteStickers[i] = _favoriteStickers[i].copyWith(animPath: path);
+            changed = true;
+          }
+        }
+        for (var i = 0; i < _recentStickers.length; i++) {
+          if (_recentStickers[i].docId == docId) {
+            _recentStickers[i] = _recentStickers[i].copyWith(animPath: path);
+            changed = true;
+          }
+        }
+        for (var p = 0; p < _stickerPacks.length; p++) {
+          final pack = _stickerPacks[p];
+          var packChanged = false;
+          final updatedStickers = pack.stickers.map((s) {
+            if (s.docId == docId) {
+              packChanged = true;
+              return s.copyWith(animPath: path);
+            }
+            return s;
+          }).toList();
+          if (packChanged) {
+            _stickerPacks[p] = pack.copyWith(stickers: updatedStickers);
+            changed = true;
+          }
+        }
+        if (changed) _scheduleNotify();
+
+      case 'CustomEmojisLoaded':
+        final map = data as Map<String, dynamic>;
+        final items = (map['items'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(CustomEmojiAsset.fromJson);
+        var changed = false;
+        for (final item in items) {
+          if (item.pngPath != null) FileExistenceCache.markExists(item.pngPath);
+          if (item.animPath != null) FileExistenceCache.markExists(item.animPath);
+          _customEmojis[item.docId] = item;
+          changed = true;
+        }
+        if (changed) _scheduleNotify();
+
+      case 'ScheduledMessagesLoaded':
+        final map = data as Map<String, dynamic>;
+        final chatId = (map['chat_id'] as num).toInt();
+        final msgs = (map['messages'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ChatMessage.fromJson)
+            .toList();
+        _scheduledByChat[chatId] = msgs;
+        notifyListeners();
+
+      case 'StoriesLoaded':
+        final list = (data as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(PeerStoriesSummary.fromJson)
+            .toList();
+        for (final s in list) {
+          if (s.avatarPath != null) FileExistenceCache.markExists(s.avatarPath);
+          for (final item in s.stories) {
+            if (item.mediaPath != null) FileExistenceCache.markExists(item.mediaPath);
+          }
+        }
+        _stories
+          ..clear()
+          ..addAll(list);
+        notifyListeners();
+
+      case 'StoryMediaReady':
+        final map = data as Map<String, dynamic>;
+        final peerId = (map['peer_id'] as num).toInt();
+        final storyId = (map['story_id'] as num).toInt();
+        final path = (map['path'] as String?) ?? '';
+        FileExistenceCache.markExists(path);
+        var changed = false;
+        for (var i = 0; i < _stories.length; i++) {
+          if (_stories[i].peerId != peerId) continue;
+          final updated = _stories[i].stories.map((item) {
+            if (item.id == storyId) {
+              changed = true;
+              return item.copyWith(mediaPath: path);
+            }
+            return item;
+          }).toList();
+          if (changed) {
+            _stories[i] = _stories[i].copyWith(stories: updated);
+            break;
+          }
+        }
+        if (changed) notifyListeners();
+
+      case 'AccountsUpdated':
+        final map = data as Map<String, dynamic>;
+        _activeSlotId = (map['active_slot_id'] as num?)?.toInt() ?? 0;
+        final list = (map['accounts'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(AccountSlot.fromJson)
+            .toList();
+        for (final a in list) {
+          if (a.avatarPath != null) FileExistenceCache.markExists(a.avatarPath);
+        }
+        _accounts
+          ..clear()
+          ..addAll(list);
+        notifyListeners();
 
       case 'PeerLinksLoaded':
         final map = data as Map<String, dynamic>;

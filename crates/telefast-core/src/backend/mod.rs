@@ -1,9 +1,11 @@
+pub mod accounts;
 pub mod auth;
 pub mod calls;
 pub mod dialogs;
 pub mod file_loader;
 pub mod media;
 pub mod messages;
+pub mod stories;
 pub mod sync_state;
 pub mod updates;
 
@@ -25,7 +27,7 @@ use crate::config::AppConfig;
 use crate::emoji_sets;
 use crate::model::{
     AccountInfo, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent, CallRecord,
-    ContactItem, EventSender, PeerFullInfo,
+    ContactItem, EventSender, FolderEditRequest, PeerFullInfo,
 };
 use crate::paths::AppPaths;
 
@@ -41,6 +43,8 @@ pub struct BackendState {
     pub cached_peers: RwLock<HashMap<i64, PeerRef>>,
     pub peer_objects: RwLock<HashMap<i64, Peer>>,
     pub media_index: RwLock<HashMap<(i64, i32), Media>>,
+    pub story_media_index: RwLock<HashMap<(i64, i32), tl::enums::MessageMedia>>,
+    pub accounts_store: Arc<Mutex<accounts::AccountsStore>>,
     pub file_loader: Arc<file_loader::FileLoader>,
     pub media_sem: Arc<Semaphore>,
     pub avatar_sem: Arc<Semaphore>,
@@ -114,103 +118,124 @@ async fn run_backend(
     events: EventSender,
     mut cmd_rx: mpsc::UnboundedReceiver<BackendCommand>,
 ) -> anyhow::Result<()> {
-    // 1. WarmBoot FIRST: open SQLite WAL archive and emit cached dialogs/folders/settings
-    //    before touching any network socket for instant startup.
-    let archive = Arc::new(Archive::open(&paths.archive_db()).await?);
-    let mut initial_peers: HashMap<i64, PeerRef> = HashMap::new();
-    let mut initial_dl_limit: usize = 28;
-    match archive.load_warm_boot().await {
-        Ok(mut warm) => {
-            initial_dl_limit = warm.settings.auto_download_limit.clamp(5, 100);
-            for dialog in &mut warm.dialogs {
-                let av = paths.avatar_path(dialog.peer_id);
-                if av.exists() {
-                    dialog.avatar_path = Some(av);
+    let accounts_store = Arc::new(Mutex::new(accounts::AccountsStore::load(&paths)));
+
+    loop {
+        let active_slot_id = {
+            let mut store = accounts_store.lock().await;
+            store.normalize(&paths);
+            events.send(BackendEvent::AccountsUpdated {
+                accounts: store.slots.clone(),
+                active_slot_id: store.active_slot_id,
+            });
+            store.active_slot_id
+        };
+
+        let archive_path = paths.archive_db_for(active_slot_id);
+        let session_path = paths.session_file_for(active_slot_id);
+        if let Some(parent) = session_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        // 1. WarmBoot FIRST: open SQLite WAL archive and emit cached dialogs/folders/settings
+        //    before touching any network socket for instant startup.
+        let archive = Arc::new(Archive::open(&archive_path).await?);
+        let mut initial_peers: HashMap<i64, PeerRef> = HashMap::new();
+        let mut initial_dl_limit: usize = 28;
+        match archive.load_warm_boot().await {
+            Ok(mut warm) => {
+                initial_dl_limit = warm.settings.auto_download_limit.clamp(5, 100);
+                for dialog in &mut warm.dialogs {
+                    let av = paths.avatar_path(dialog.peer_id);
+                    if av.exists() {
+                        dialog.avatar_path = Some(av);
+                    }
+                    if let Some(peer_id) = PeerId::from_bot_api_dialog_id(dialog.peer_id) {
+                        initial_peers.insert(
+                            dialog.peer_id,
+                            PeerRef {
+                                id: peer_id,
+                                auth: PeerAuth::from_hash(dialog.access_hash),
+                            },
+                        );
+                    }
                 }
-                if let Some(peer_id) = PeerId::from_bot_api_dialog_id(dialog.peer_id) {
-                    initial_peers.insert(
-                        dialog.peer_id,
-                        PeerRef {
-                            id: peer_id,
-                            auth: PeerAuth::from_hash(dialog.access_hash),
-                        },
-                    );
+                if let Some(ref mut acct) = warm.account {
+                    let av = paths.avatar_path(acct.id);
+                    if av.exists() {
+                        acct.avatar_path = Some(av);
+                    }
                 }
+                events.send(BackendEvent::WarmBoot(warm));
             }
-            if let Some(ref mut acct) = warm.account {
-                let av = paths.avatar_path(acct.id);
-                if av.exists() {
-                    acct.avatar_path = Some(av);
-                }
+            Err(err) => {
+                tracing::warn!("WarmBoot read failed (continuing fresh): {err}");
             }
-            events.send(BackendEvent::WarmBoot(warm));
         }
-        Err(err) => {
-            tracing::warn!("WarmBoot read failed (continuing fresh): {err}");
+
+        // 2. Open persistent MTProto session for the active account slot and start SenderPool.
+        let session = Arc::new(SqliteSession::open(&session_path).await?);
+        let conn_params = ConnectionParams {
+            updates_channel_capacity: NonZeroUsize::new(1024).expect("non-zero capacity"),
+            ..Default::default()
+        };
+        let pool = SenderPool::with_configuration(Arc::clone(&session), config.api_id, conn_params);
+        let sender_handle = pool.handle.thin.clone();
+        let client = Client::new(pool.handle);
+        let updates_rx = pool.updates;
+
+        let runner_handle = tokio::spawn(async move {
+            let _ = pool.runner.run().await;
+        });
+
+        let state = Arc::new(BackendState {
+            client,
+            session,
+            sender_handle,
+            config: config.clone(),
+            paths: paths.clone(),
+            archive,
+            events: events.clone(),
+            cached_peers: RwLock::new(initial_peers),
+            peer_objects: RwLock::new(HashMap::new()),
+            media_index: RwLock::new(HashMap::new()),
+            story_media_index: RwLock::new(HashMap::new()),
+            accounts_store: Arc::clone(&accounts_store),
+            file_loader: Arc::new(file_loader::FileLoader::default()),
+            media_sem: Arc::new(Semaphore::new(4)),
+            avatar_sem: Arc::new(Semaphore::new(3)),
+            sticker_sem: Arc::new(Semaphore::new(4)),
+            active_chat_id: AtomicI64::new(0),
+            auto_download_limit: AtomicUsize::new(initial_dl_limit),
+            updates_rx: Mutex::new(Some(updates_rx)),
+            updates_started: AtomicBool::new(false),
+            stickers_started: AtomicBool::new(false),
+            auth_invalidated: AtomicBool::new(false),
+            qr_cancel: Mutex::new(None),
+            phone_token: Mutex::new(None),
+            password_token: Mutex::new(None),
+        });
+
+        // 3. Verify authorization status and either enter main chat sync or start QR login.
+        match state.client.is_authorized().await {
+            Ok(true) => {
+                on_authorized(Arc::clone(&state)).await;
+            }
+            Ok(false) => {
+                auth::spawn_qr_login(Arc::clone(&state));
+            }
+            Err(err) => {
+                tracing::warn!("Failed initial authorization check: {err}");
+                state.toast(format!("Could not reach Telegram: {err}"), true);
+                auth::spawn_qr_login(Arc::clone(&state));
+            }
         }
-    }
 
-    // 2. Open persistent MTProto session in standard OS data_dir and start SenderPool
-    //    with a generous updates channel capacity so busy channels never drop live DMs.
-    let session = Arc::new(SqliteSession::open(paths.session_file()).await?);
-    let conn_params = ConnectionParams {
-        updates_channel_capacity: NonZeroUsize::new(1024).expect("non-zero capacity"),
-        ..Default::default()
-    };
-    let pool = SenderPool::with_configuration(Arc::clone(&session), config.api_id, conn_params);
-    let sender_handle = pool.handle.thin.clone();
-    let client = Client::new(pool.handle);
-    let updates_rx = pool.updates;
-
-    tokio::spawn(async move {
-        let _ = pool.runner.run().await;
-    });
-
-    let state = Arc::new(BackendState {
-        client,
-        session,
-        sender_handle,
-        config,
-        paths,
-        archive,
-        events,
-        cached_peers: RwLock::new(initial_peers),
-        peer_objects: RwLock::new(HashMap::new()),
-        media_index: RwLock::new(HashMap::new()),
-        file_loader: Arc::new(file_loader::FileLoader::default()),
-        media_sem: Arc::new(Semaphore::new(4)),
-        avatar_sem: Arc::new(Semaphore::new(3)),
-        sticker_sem: Arc::new(Semaphore::new(4)),
-        active_chat_id: AtomicI64::new(0),
-        auto_download_limit: AtomicUsize::new(initial_dl_limit),
-        updates_rx: Mutex::new(Some(updates_rx)),
-        updates_started: AtomicBool::new(false),
-        stickers_started: AtomicBool::new(false),
-        auth_invalidated: AtomicBool::new(false),
-        qr_cancel: Mutex::new(None),
-        phone_token: Mutex::new(None),
-        password_token: Mutex::new(None),
-    });
-
-    // 3. Verify authorization status and either enter main chat sync or start QR login.
-    match state.client.is_authorized().await {
-        Ok(true) => {
-            on_authorized(Arc::clone(&state)).await;
-        }
-        Ok(false) => {
-            auth::spawn_qr_login(Arc::clone(&state));
-        }
-        Err(err) => {
-            tracing::warn!("Failed initial authorization check: {err}");
-            state.toast(format!("Could not reach Telegram: {err}"), true);
-            auth::spawn_qr_login(Arc::clone(&state));
-        }
-    }
-
-    // 4. Command dispatch loop (all network work spawned to avoid stalling the loop).
-    while let Some(cmd) = cmd_rx.recv().await {
-        let st = Arc::clone(&state);
-        match cmd {
+        // 4. Command dispatch loop (all network work spawned to avoid stalling the loop).
+        let mut restart_for_account_switch = false;
+        while let Some(cmd) = cmd_rx.recv().await {
+            let st = Arc::clone(&state);
+            match cmd {
             BackendCommand::RefreshQr | BackendCommand::SwitchToQrLogin => {
                 auth::spawn_qr_login(st);
             }
@@ -295,9 +320,20 @@ async fn run_backend(
                 topic_id,
                 text,
                 reply_to,
+                silent,
+                schedule_date,
             } => {
                 tokio::spawn(async move {
-                    messages::send_text(st, chat_id, topic_id, text, reply_to).await;
+                    messages::send_text(
+                        st,
+                        chat_id,
+                        topic_id,
+                        text,
+                        reply_to,
+                        silent,
+                        schedule_date,
+                    )
+                    .await;
                 });
             }
             BackendCommand::SendAttachment {
@@ -306,9 +342,21 @@ async fn run_backend(
                 path,
                 caption,
                 reply_to,
+                silent,
+                schedule_date,
             } => {
                 tokio::spawn(async move {
-                    messages::send_attachment(st, chat_id, topic_id, path, caption, reply_to).await;
+                    messages::send_attachment(
+                        st,
+                        chat_id,
+                        topic_id,
+                        path,
+                        caption,
+                        reply_to,
+                        silent,
+                        schedule_date,
+                    )
+                    .await;
                 });
             }
             BackendCommand::SendVoiceNote {
@@ -370,10 +418,129 @@ async fn run_backend(
                 topic_id,
                 sticker,
                 reply_to,
+                silent,
+                schedule_date,
             } => {
                 tokio::spawn(async move {
-                    messages::send_sticker(st, chat_id, topic_id, sticker, reply_to).await;
+                    messages::send_sticker(
+                        st,
+                        chat_id,
+                        topic_id,
+                        sticker,
+                        reply_to,
+                        silent,
+                        schedule_date,
+                    )
+                    .await;
                 });
+            }
+            BackendCommand::LoadScheduledMessages { chat_id } => {
+                tokio::spawn(async move {
+                    messages::load_scheduled_messages(st, chat_id).await;
+                });
+            }
+            BackendCommand::DeleteScheduledMessages { chat_id, msg_ids } => {
+                tokio::spawn(async move {
+                    messages::delete_scheduled_messages(st, chat_id, msg_ids).await;
+                });
+            }
+            BackendCommand::SendScheduledNow { chat_id, msg_ids } => {
+                tokio::spawn(async move {
+                    messages::send_scheduled_now(st, chat_id, msg_ids).await;
+                });
+            }
+            BackendCommand::LoadCustomEmojis { document_ids } => {
+                tokio::spawn(async move {
+                    media::load_custom_emojis(st, document_ids).await;
+                });
+            }
+            BackendCommand::LoadAllStories => {
+                tokio::spawn(async move {
+                    stories::load_all_stories(st).await;
+                });
+            }
+            BackendCommand::ReadStories { peer_id, max_id } => {
+                tokio::spawn(async move {
+                    stories::read_stories(st, peer_id, max_id).await;
+                });
+            }
+            BackendCommand::DownloadStoryMedia { peer_id, story_id } => {
+                tokio::spawn(async move {
+                    stories::download_story_media(st, peer_id, story_id).await;
+                });
+            }
+            BackendCommand::ReactStory {
+                peer_id,
+                story_id,
+                emoji,
+            } => {
+                tokio::spawn(async move {
+                    stories::react_story(st, peer_id, story_id, emoji).await;
+                });
+            }
+            BackendCommand::SaveFolder(req) => {
+                tokio::spawn(async move {
+                    save_folder(st, req).await;
+                });
+            }
+            BackendCommand::LoadAccounts => {
+                let mut store = accounts_store.lock().await;
+                store.normalize(&paths);
+                st.events.send(BackendEvent::AccountsUpdated {
+                    accounts: store.slots.clone(),
+                    active_slot_id: store.active_slot_id,
+                });
+            }
+            BackendCommand::SwitchAccount { slot_id } => {
+                let switched = {
+                    let mut store = accounts_store.lock().await;
+                    store.switch_to(slot_id, &paths)
+                };
+                if switched {
+                    st.cancel_qr().await;
+                    st.client.disconnect();
+                    runner_handle.abort();
+                    st.events
+                        .send(BackendEvent::AuthStateChanged(AuthState::Connecting));
+                    restart_for_account_switch = true;
+                    break;
+                }
+            }
+            BackendCommand::AddAccount => {
+                {
+                    let mut store = accounts_store.lock().await;
+                    let _ = store.add_slot(&paths);
+                }
+                st.cancel_qr().await;
+                st.client.disconnect();
+                runner_handle.abort();
+                st.events
+                    .send(BackendEvent::AuthStateChanged(AuthState::Connecting));
+                restart_for_account_switch = true;
+                break;
+            }
+            BackendCommand::RemoveAccount { slot_id } => {
+                let (removed, was_active) = {
+                    let mut store = accounts_store.lock().await;
+                    let res = store.remove_slot(slot_id, &paths);
+                    st.events.send(BackendEvent::AccountsUpdated {
+                        accounts: store.slots.clone(),
+                        active_slot_id: store.active_slot_id,
+                    });
+                    res
+                };
+                if removed {
+                    st.toast("Account removed", false);
+                    if was_active {
+                        st.cancel_qr().await;
+                        st.client.disconnect();
+                        runner_handle.abort();
+                        st.events
+                            .send(BackendEvent::AuthStateChanged(AuthState::Connecting));
+                        restart_for_account_switch = true;
+                        break;
+                    }
+                }
             }
             BackendCommand::EditMessage {
                 chat_id,
@@ -614,8 +781,14 @@ async fn run_backend(
             BackendCommand::Shutdown => {
                 st.cancel_qr().await;
                 st.client.disconnect();
+                runner_handle.abort();
                 break;
             }
+        }
+        }
+
+        if !restart_for_account_switch {
+            break;
         }
     }
 
@@ -679,6 +852,15 @@ pub async fn on_authorized(state: Arc<BackendState>) {
             AccountInfo::default()
         }
     };
+
+    {
+        let mut store = state.accounts_store.lock().await;
+        store.update_active_info(&account, &state.paths);
+        state.events.send(BackendEvent::AccountsUpdated {
+            accounts: store.slots.clone(),
+            active_slot_id: store.active_slot_id,
+        });
+    }
 
     state
         .events
@@ -1188,6 +1370,102 @@ async fn delete_folder(state: Arc<BackendState>, folder_id: i32) {
         }
         Err(err) => {
             state.toast(format!("Could not delete folder: {err}"), true);
+        }
+    }
+}
+
+async fn save_folder(state: Arc<BackendState>, req: FolderEditRequest) {
+    let title = req.title.trim();
+    if title.is_empty() {
+        state.toast("Enter a folder name", true);
+        return;
+    }
+
+    // Pick existing ID on edit, or lowest free Telegram folder ID in 2..=255 on create.
+    let folder_id = match req.id {
+        Some(id) if id >= 2 => id,
+        _ => {
+            let mut used = std::collections::HashSet::new();
+            if let Ok(tl::enums::messages::DialogFilters::Filters(df)) = state
+                .client
+                .invoke(&tl::functions::messages::GetDialogFilters {})
+                .await
+            {
+                for f in df.filters {
+                    match f {
+                        tl::enums::DialogFilter::Filter(fl) => {
+                            used.insert(fl.id);
+                        }
+                        tl::enums::DialogFilter::Chatlist(cl) => {
+                            used.insert(cl.id);
+                        }
+                        tl::enums::DialogFilter::Default => {}
+                    }
+                }
+            }
+            (2..=255).find(|id| !used.contains(id)).unwrap_or(2)
+        }
+    };
+
+    let mut include_peers = Vec::new();
+    for pid in req.include_peer_ids {
+        if let Some(pref) = state.resolve_peer_ref(pid).await {
+            include_peers.push(pref.into());
+        }
+    }
+    let mut exclude_peers = Vec::new();
+    for pid in req.exclude_peer_ids {
+        if let Some(pref) = state.resolve_peer_ref(pid).await {
+            exclude_peers.push(pref.into());
+        }
+    }
+    let mut pinned_peers = Vec::new();
+    for pid in req.pinned_peer_ids {
+        if let Some(pref) = state.resolve_peer_ref(pid).await {
+            pinned_peers.push(pref.into());
+        }
+    }
+
+    let filter = tl::enums::DialogFilter::Filter(tl::types::DialogFilter {
+        contacts: req.contacts,
+        non_contacts: req.non_contacts,
+        groups: req.groups,
+        broadcasts: req.broadcasts,
+        bots: req.bots,
+        exclude_muted: req.exclude_muted,
+        exclude_read: req.exclude_read,
+        exclude_archived: req.exclude_archived,
+        title_noanimate: false,
+        id: folder_id,
+        title: tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+            text: title.to_owned(),
+            entities: Vec::new(),
+        }),
+        emoticon: req.emoticon.filter(|e| !e.trim().is_empty()),
+        color: None,
+        pinned_peers,
+        include_peers,
+        exclude_peers,
+    });
+
+    let rpc = tl::functions::messages::UpdateDialogFilter {
+        id: folder_id,
+        filter: Some(filter),
+    };
+    match state.client.invoke(&rpc).await {
+        Ok(_) => {
+            state.toast(
+                if req.id.is_some() {
+                    format!("Folder «{title}» updated")
+                } else {
+                    format!("Folder «{title}» created")
+                },
+                false,
+            );
+            dialogs::load_folders(state).await;
+        }
+        Err(err) => {
+            state.toast(format!("Could not save folder: {err}"), true);
         }
     }
 }

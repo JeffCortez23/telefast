@@ -135,10 +135,15 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
             tracing::warn!("Failed to persist dialogs to SQLite: {err}");
         }
 
-        // Launch sticker pack loading ONLY AFTER initial dialogs sync has completed!
+        // Launch sticker pack loading & active Telegram Stories ONLY AFTER initial dialogs
+        // sync has completed so startup never contends for the MTProto socket!
         if !state.stickers_started.swap(true, Ordering::SeqCst) {
             media::spawn_load_stickers(Arc::clone(&state));
         }
+        let st_stories = Arc::clone(&state);
+        tokio::spawn(async move {
+            crate::backend::stories::load_all_stories(st_stories).await;
+        });
 
         // Fallback prefetch if account had fewer than 20 dialogs.
         if !early_prefetched {

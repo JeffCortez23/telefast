@@ -1,6 +1,8 @@
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use flate2::read::GzDecoder;
 use grammers_client::Client;
 use grammers_client::media::{Downloadable, Media};
 use grammers_client::peer::Peer;
@@ -10,7 +12,7 @@ use tokio::sync::Semaphore;
 use crate::backend::BackendState;
 use crate::backend::file_loader::{DownloadPriority, FileKey};
 use crate::ffmpeg;
-use crate::model::{BackendEvent, StickerItem, StickerPack};
+use crate::model::{BackendEvent, CustomEmojiAsset, StickerItem, StickerPack};
 use crate::paths::AppPaths;
 
 /// Downloadable wrapper for peer profile photos with explicit `dc_id` so we never
@@ -323,6 +325,17 @@ pub async fn download_message_media(
                     width: dims.map(|d| d.0),
                     height: dims.map(|d| d.1),
                     explicit_save,
+                });
+            }
+            // Also cache native animation (.tgs -> decompressed Lottie .json, or .webm video).
+            if !explicit_save
+                && let Some((anim_path, is_video)) =
+                    cache_sticker_animation(&state.client, doc, &state.paths).await
+            {
+                state.events.send(BackendEvent::StickerAnimReady {
+                    doc_id: doc.id,
+                    path: anim_path,
+                    is_video,
                 });
             }
         }
@@ -910,14 +923,26 @@ pub fn spawn_load_stickers(state: Arc<BackendState>) {
             packs,
         });
 
-        // Deduplicate & progressively render sticker thumbnails into cached PNGs.
+        // Deduplicate & progressively render sticker thumbnails + native animations.
         let mut seen = std::collections::HashSet::new();
         for doc in docs_to_cache {
             if !seen.insert(doc.id) {
                 continue;
             }
             let dest = state.paths.sticker_png_path(doc.id);
-            if dest.exists() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+            let is_tgs = doc.mime_type == "application/x-tgsticker";
+            let is_video = doc.mime_type.starts_with("video/");
+            let need_png = !(dest.exists() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0));
+            let need_anim = if is_tgs {
+                let p = state.paths.sticker_lottie_path(doc.id);
+                !(p.exists() && std::fs::metadata(&p).is_ok_and(|m| m.len() > 0))
+            } else if is_video {
+                let p = state.paths.sticker_video_path(doc.id);
+                !(p.exists() && std::fs::metadata(&p).is_ok_and(|m| m.len() > 0))
+            } else {
+                false
+            };
+            if !need_png && !need_anim {
                 continue;
             }
             let st = Arc::clone(&state);
@@ -925,15 +950,164 @@ pub fn spawn_load_stickers(state: Arc<BackendState>) {
                 let Ok(_permit) = st.sticker_sem.acquire().await else {
                     return;
                 };
-                if let Some(path) = cache_sticker_to_png(&st.client, &doc, &dest, &st.paths).await {
+                if need_png
+                    && let Some(path) =
+                        cache_sticker_to_png(&st.client, &doc, &dest, &st.paths).await
+                {
                     st.events.send(BackendEvent::StickerThumbReady {
                         doc_id: doc.id,
                         path,
                     });
                 }
+                if need_anim
+                    && let Some((anim_path, is_vid)) =
+                        cache_sticker_animation(&st.client, &doc, &st.paths).await
+                {
+                    st.events.send(BackendEvent::StickerAnimReady {
+                        doc_id: doc.id,
+                        path: anim_path,
+                        is_video: is_vid,
+                    });
+                }
             });
         }
     });
+}
+
+/// Cache native animation data for a sticker or custom emoji document:
+/// - `application/x-tgsticker` (`.tgs`): gzip-decompressed into a standard Lottie `.json` file.
+/// - `video/webm`: downloaded directly as `.webm` for native hardware-accelerated looping.
+pub async fn cache_sticker_animation(
+    client: &Client,
+    doc: &tl::types::Document,
+    paths: &AppPaths,
+) -> Option<(PathBuf, bool)> {
+    let mime = doc.mime_type.as_str();
+    if mime == "application/x-tgsticker" {
+        let dest = paths.sticker_lottie_path(doc.id);
+        if dest.exists() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+            return Some((dest, false));
+        }
+        let raw_tmp = paths.sticker_temp_path(doc.id, "tgs");
+        if !download_raw_document(client, doc, &raw_tmp).await {
+            let _ = std::fs::remove_file(&raw_tmp);
+            return None;
+        }
+        let raw_bytes = tokio::fs::read(&raw_tmp).await.ok();
+        let _ = std::fs::remove_file(&raw_tmp);
+        let bytes = raw_bytes?;
+        let mut decoder = GzDecoder::new(&bytes[..]);
+        let mut json_buf = Vec::new();
+        if decoder.read_to_end(&mut json_buf).is_err() || json_buf.is_empty() {
+            return None;
+        }
+        let tmp = dest.with_extension("json.part");
+        if tokio::fs::write(&tmp, &json_buf).await.is_ok() && std::fs::rename(&tmp, &dest).is_ok() {
+            return Some((dest, false));
+        }
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+
+    if mime.starts_with("video/") {
+        let dest = paths.sticker_video_path(doc.id);
+        if dest.exists() && std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+            return Some((dest, true));
+        }
+        let tmp = dest.with_extension("webm.part");
+        if download_raw_document(client, doc, &tmp).await && std::fs::rename(&tmp, &dest).is_ok() {
+            return Some((dest, true));
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    None
+}
+
+/// Resolve and cache Telegram Custom Emoji documents (`messages.getCustomEmojiDocuments`)
+/// into PNG + Lottie JSON / WebM files so custom emojis render inline inside messages.
+pub async fn load_custom_emojis(state: Arc<BackendState>, document_ids: Vec<i64>) {
+    if document_ids.is_empty() {
+        return;
+    }
+    let mut ready = Vec::new();
+    let mut missing = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for doc_id in document_ids {
+        if !seen.insert(doc_id) {
+            continue;
+        }
+        let png = state.paths.custom_emoji_path(doc_id, "png");
+        let lottie = state.paths.sticker_lottie_path(doc_id);
+        let webm = state.paths.sticker_video_path(doc_id);
+        let has_png = png.exists() && std::fs::metadata(&png).is_ok_and(|m| m.len() > 0);
+        let has_lottie = lottie.exists() && std::fs::metadata(&lottie).is_ok_and(|m| m.len() > 0);
+        let has_webm = webm.exists() && std::fs::metadata(&webm).is_ok_and(|m| m.len() > 0);
+        if has_png || has_lottie || has_webm {
+            ready.push(CustomEmojiAsset {
+                doc_id,
+                png_path: has_png.then_some(png),
+                anim_path: if has_lottie {
+                    Some(lottie)
+                } else if has_webm {
+                    Some(webm)
+                } else {
+                    None
+                },
+                is_animated: has_lottie,
+                is_video: has_webm,
+            });
+        } else {
+            missing.push(doc_id);
+        }
+    }
+
+    if !ready.is_empty() {
+        state
+            .events
+            .send(BackendEvent::CustomEmojisLoaded { items: ready });
+    }
+
+    for chunk in missing.chunks(100) {
+        let req = tl::functions::messages::GetCustomEmojiDocuments {
+            document_id: chunk.to_vec(),
+        };
+        let Ok(docs) = state.client.invoke(&req).await else {
+            continue;
+        };
+        for raw_doc in docs {
+            let tl::enums::Document::Document(doc) = raw_doc else {
+                continue;
+            };
+            let st = Arc::clone(&state);
+            tokio::spawn(async move {
+                let Ok(_permit) = st.sticker_sem.acquire().await else {
+                    return;
+                };
+                let is_tgs = doc.mime_type == "application/x-tgsticker";
+                let is_video = doc.mime_type.starts_with("video/");
+                let png_dest = st.paths.custom_emoji_path(doc.id, "png");
+                let png_path = cache_sticker_to_png(&st.client, &doc, &png_dest, &st.paths).await;
+                let anim = if is_tgs || is_video {
+                    cache_sticker_animation(&st.client, &doc, &st.paths).await
+                } else {
+                    None
+                };
+                if png_path.is_some() || anim.is_some() {
+                    st.events.send(BackendEvent::CustomEmojisLoaded {
+                        items: vec![CustomEmojiAsset {
+                            doc_id: doc.id,
+                            png_path,
+                            anim_path: anim.as_ref().map(|(p, _)| p.clone()),
+                            is_animated: is_tgs && anim.is_some(),
+                            is_video: is_video && anim.is_some(),
+                        }],
+                    });
+                }
+            });
+        }
+    }
 }
 
 fn convert_sticker_docs(
@@ -958,6 +1132,15 @@ fn convert_sticker_docs(
         let is_video = doc.mime_type.starts_with("video/");
         let cached = paths.sticker_png_path(doc.id);
         let local_path = cached.exists().then_some(cached);
+        let anim_path = if is_animated {
+            let p = paths.sticker_lottie_path(doc.id);
+            p.exists().then_some(p)
+        } else if is_video {
+            let p = paths.sticker_video_path(doc.id);
+            p.exists().then_some(p)
+        } else {
+            None
+        };
 
         items.push(StickerItem {
             doc_id: doc.id,
@@ -967,6 +1150,7 @@ fn convert_sticker_docs(
             is_animated,
             is_video,
             local_path,
+            anim_path,
         });
         raw_out.push(doc.clone());
     }

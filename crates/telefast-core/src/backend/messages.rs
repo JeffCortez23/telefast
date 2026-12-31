@@ -278,18 +278,33 @@ fn reconcile_cached_media_paths(messages: &mut [ChatMessage], paths: &AppPaths) 
                 doc_id,
                 width,
                 height,
+                is_animated,
+                is_video,
                 local_path,
+                anim_path,
                 ..
-            } if local_path.as_ref().is_none_or(|p| !p.exists()) => {
-                let p = paths.sticker_png_path(*doc_id);
-                if p.exists() {
-                    if let Ok((rw, rh)) = image::image_dimensions(&p) {
-                        *width = rw;
-                        *height = rh;
+            } => {
+                if local_path.as_ref().is_none_or(|p| !p.exists()) {
+                    let p = paths.sticker_png_path(*doc_id);
+                    if p.exists() {
+                        if let Ok((rw, rh)) = image::image_dimensions(&p) {
+                            *width = rw;
+                            *height = rh;
+                        }
+                        *local_path = Some(p);
+                    } else {
+                        *local_path = None;
                     }
-                    *local_path = Some(p);
-                } else {
-                    *local_path = None;
+                }
+                if anim_path.as_ref().is_none_or(|p| !p.exists()) {
+                    let candidate = if *is_animated {
+                        Some(paths.sticker_lottie_path(*doc_id))
+                    } else if *is_video {
+                        Some(paths.sticker_video_path(*doc_id))
+                    } else {
+                        None
+                    };
+                    *anim_path = candidate.filter(|p| p.exists());
                 }
             }
             MediaKind::Video { thumb_path, .. }
@@ -441,6 +456,8 @@ pub fn convert_message_with_names(
             views: None,
             entities: Vec::new(),
             inline_keyboard: Vec::new(),
+            grouped_id: None,
+            scheduled: false,
         };
     }
 
@@ -467,6 +484,10 @@ pub fn convert_message_with_names(
     let reactions = extract_reactions(&msg.raw);
     let entities = extract_entities(&msg.raw);
     let inline_keyboard = extract_inline_keyboard(&msg.raw);
+    let grouped_id = match &msg.raw {
+        tl::enums::Message::Message(m) => m.grouped_id,
+        _ => None,
+    };
     let media_kind = convert_media(msg.media().as_ref(), chat_id, msg.id(), paths);
 
     ChatMessage {
@@ -489,6 +510,8 @@ pub fn convert_message_with_names(
         views: msg.view_count(),
         entities,
         inline_keyboard,
+        grouped_id,
+        scheduled: false,
     }
 }
 
@@ -714,6 +737,8 @@ pub(crate) fn convert_raw_tl_message(
                 views: None,
                 entities: Vec::new(),
                 inline_keyboard: Vec::new(),
+                grouped_id: None,
+                scheduled: false,
             },
             None,
         ));
@@ -770,6 +795,8 @@ pub(crate) fn convert_raw_tl_message(
             views: m.views,
             entities,
             inline_keyboard,
+            grouped_id: m.grouped_id,
+            scheduled: false,
         },
         media_obj,
     ))
@@ -790,30 +817,35 @@ fn extract_entities(raw: &tl::enums::Message) -> Vec<TextEntity> {
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Italic(x) => Some(TextEntity {
                 kind: "Italic".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Underline(x) => Some(TextEntity {
                 kind: "Underline".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Strike(x) => Some(TextEntity {
                 kind: "Strike".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Code(x) => Some(TextEntity {
                 kind: "Code".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Pre(x) => Some(TextEntity {
                 kind: "Pre".to_owned(),
@@ -824,48 +856,63 @@ fn extract_entities(raw: &tl::enums::Message) -> Vec<TextEntity> {
                 } else {
                     Some(x.language.clone())
                 },
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Spoiler(x) => Some(TextEntity {
                 kind: "Spoiler".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Url(x) => Some(TextEntity {
                 kind: "Url".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::TextUrl(x) => Some(TextEntity {
                 kind: "TextUrl".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: Some(x.url.clone()),
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Mention(x) => Some(TextEntity {
                 kind: "Mention".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Hashtag(x) => Some(TextEntity {
                 kind: "Hashtag".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::BotCommand(x) => Some(TextEntity {
                 kind: "BotCommand".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
             }),
             tl::enums::MessageEntity::Blockquote(x) => Some(TextEntity {
                 kind: "Blockquote".to_owned(),
                 offset: x.offset.max(0) as usize,
                 length: x.length.max(0) as usize,
                 url: None,
+                custom_emoji_id: None,
+            }),
+            tl::enums::MessageEntity::CustomEmoji(x) => Some(TextEntity {
+                kind: "CustomEmoji".to_owned(),
+                offset: x.offset.max(0) as usize,
+                length: x.length.max(0) as usize,
+                url: None,
+                custom_emoji_id: Some(x.document_id),
             }),
             _ => None,
         })
@@ -989,14 +1036,25 @@ fn convert_media(
                 w = rw;
                 h = rh;
             }
+            let is_animated = st.is_animated();
+            let anim_path = if is_animated {
+                let p = paths.sticker_lottie_path(doc_id);
+                p.exists().then_some(p)
+            } else if is_video {
+                let p = paths.sticker_video_path(doc_id);
+                p.exists().then_some(p)
+            } else {
+                None
+            };
             MediaKind::Sticker {
                 doc_id,
                 emoji: st.emoji().to_owned(),
                 width: w,
                 height: h,
-                is_animated: st.is_animated(),
+                is_animated,
                 is_video,
                 local_path,
+                anim_path,
             }
         }
         Media::Document(doc) => {
@@ -1182,6 +1240,18 @@ fn photo_dimensions(photo: &grammers_client::media::Photo) -> (u32, u32) {
 /// Automatically pre-download photo/sticker previews per chat into
 /// internal cache (`save_to = None` -> `explicit_save = false`, never shows a toast!).
 fn trigger_preview_predownloads(state: &Arc<BackendState>, msgs: &[ChatMessage]) {
+    let custom_emoji_ids: Vec<i64> = msgs
+        .iter()
+        .flat_map(|m| m.entities.iter())
+        .filter_map(|e| e.custom_emoji_id)
+        .collect();
+    if !custom_emoji_ids.is_empty() {
+        let st_ce = Arc::clone(state);
+        tokio::spawn(async move {
+            media::load_custom_emojis(st_ce, custom_emoji_ids).await;
+        });
+    }
+
     let limit = state
         .auto_download_limit
         .load(Ordering::Relaxed)
@@ -1193,7 +1263,15 @@ fn trigger_preview_predownloads(state: &Arc<BackendState>, msgs: &[ChatMessage])
         }
         let action = match &msg.media {
             MediaKind::Photo { local_path, .. } if local_path.is_none() => Some(false),
-            MediaKind::Sticker { local_path, .. } if local_path.is_none() => Some(false),
+            MediaKind::Sticker {
+                local_path,
+                anim_path,
+                is_animated,
+                is_video,
+                ..
+            } if local_path.is_none() || ((*is_animated || *is_video) && anim_path.is_none()) => {
+                Some(false)
+            }
             MediaKind::Video { thumb_path, .. } if thumb_path.is_none() => Some(true),
             MediaKind::Document {
                 mime_type,
@@ -1313,6 +1391,8 @@ pub async fn send_text(
     topic_id: Option<i32>,
     text: String,
     reply_to: Option<i32>,
+    silent: bool,
+    schedule_date: Option<i32>,
 ) {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1323,20 +1403,11 @@ pub async fn send_text(
         return;
     };
 
-    if let Some(tid) = topic_id {
-        let req = tl::functions::messages::SendMessage {
-            no_webpage: false,
-            silent: false,
-            background: false,
-            clear_draft: true,
-            noforwards: false,
-            update_stickersets_order: false,
-            invert_media: false,
-            allow_paid_floodskip: false,
-            peer: peer_ref.into(),
-            reply_to: Some(
+    if topic_id.is_some() || silent || schedule_date.is_some() {
+        let reply_header = match (topic_id, reply_to) {
+            (Some(tid), r) => Some(
                 tl::types::InputReplyToMessage {
-                    reply_to_msg_id: reply_to.unwrap_or(tid),
+                    reply_to_msg_id: r.unwrap_or(tid),
                     top_msg_id: Some(tid),
                     reply_to_peer_id: None,
                     quote_text: None,
@@ -1348,11 +1419,38 @@ pub async fn send_text(
                 }
                 .into(),
             ),
+            (None, Some(rid)) => Some(
+                tl::types::InputReplyToMessage {
+                    reply_to_msg_id: rid,
+                    top_msg_id: None,
+                    reply_to_peer_id: None,
+                    quote_text: None,
+                    quote_entities: None,
+                    quote_offset: None,
+                    monoforum_peer_id: None,
+                    todo_item_id: None,
+                    poll_option: None,
+                }
+                .into(),
+            ),
+            (None, None) => None,
+        };
+        let req = tl::functions::messages::SendMessage {
+            no_webpage: false,
+            silent,
+            background: false,
+            clear_draft: true,
+            noforwards: false,
+            update_stickersets_order: false,
+            invert_media: false,
+            allow_paid_floodskip: false,
+            peer: peer_ref.into(),
+            reply_to: reply_header,
             message: trimmed.to_owned(),
             random_id: next_random_id(),
             reply_markup: None,
             entities: None,
-            schedule_date: None,
+            schedule_date,
             schedule_repeat_period: None,
             send_as: None,
             quick_reply_shortcut: None,
@@ -1363,8 +1461,15 @@ pub async fn send_text(
         };
         match state.client.invoke(&req).await {
             Ok(_) => {
-                // Reload topic tail so the newly sent message appears cleanly.
-                select_chat(state, chat_id, Some(tid), true).await;
+                if schedule_date.is_some() {
+                    state.toast("Message scheduled", false);
+                    load_scheduled_messages(state, chat_id).await;
+                } else {
+                    if silent {
+                        state.toast("Sent silently", false);
+                    }
+                    select_chat(state, chat_id, topic_id, true).await;
+                }
             }
             Err(err) => {
                 state.toast(format!("Failed to send message: {err}"), true);
@@ -1393,6 +1498,7 @@ pub async fn send_text(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn send_attachment(
     state: Arc<BackendState>,
     chat_id: i64,
@@ -1400,6 +1506,8 @@ pub async fn send_attachment(
     path: PathBuf,
     caption: String,
     reply_to: Option<i32>,
+    silent: bool,
+    schedule_date: Option<i32>,
 ) {
     let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
         return;
@@ -1433,10 +1541,15 @@ pub async fn send_attachment(
             )
         });
 
+    let schedule_time = schedule_date
+        .filter(|&s| s > 0)
+        .map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s as u64));
     let effective_reply = reply_to.or(topic_id);
     let mut input = InputMessage::new()
         .text(caption.trim())
-        .reply_to(effective_reply);
+        .reply_to(effective_reply)
+        .silent(silent)
+        .schedule_date(schedule_time);
     input = if is_image {
         input.photo(uploaded)
     } else {
@@ -1445,6 +1558,11 @@ pub async fn send_attachment(
 
     match state.client.send_message(peer_ref, input).await {
         Ok(sent) => {
+            if schedule_date.is_some() {
+                state.toast("Attachment scheduled", false);
+                load_scheduled_messages(state, chat_id).await;
+                return;
+            }
             if let Some(m) = sent.media() {
                 state.media_index.write().await.insert((chat_id, sent.id()), m);
             }
@@ -1632,6 +1750,8 @@ pub async fn send_sticker(
     topic_id: Option<i32>,
     sticker: StickerItem,
     reply_to: Option<i32>,
+    silent: bool,
+    schedule_date: Option<i32>,
 ) {
     let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
         return;
@@ -1650,13 +1770,23 @@ pub async fn send_sticker(
         query: None,
     });
 
+    let schedule_time = schedule_date
+        .filter(|&s| s > 0)
+        .map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s as u64));
     let effective_reply = reply_to.or(topic_id);
     let input = InputMessage::new()
         .media(media_input)
-        .reply_to(effective_reply);
+        .reply_to(effective_reply)
+        .silent(silent)
+        .schedule_date(schedule_time);
 
     match state.client.send_message(peer_ref, input).await {
         Ok(sent) => {
+            if schedule_date.is_some() {
+                state.toast("Sticker scheduled", false);
+                load_scheduled_messages(state, chat_id).await;
+                return;
+            }
             if let Some(m) = sent.media() {
                 state.media_index.write().await.insert((chat_id, sent.id()), m);
             }
@@ -1669,6 +1799,82 @@ pub async fn send_sticker(
         }
         Err(err) => {
             state.toast(format!("Failed to send sticker: {err}"), true);
+        }
+    }
+}
+
+/// Fetch all scheduled messages queued in `chat_id` (`messages.getScheduledHistory`).
+pub async fn load_scheduled_messages(state: Arc<BackendState>, chat_id: i64) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let req = tl::functions::messages::GetScheduledHistory {
+        peer: peer_ref.into(),
+        hash: 0,
+    };
+    match state.client.invoke(&req).await {
+        Ok(res) => {
+            let (tl_msgs, tl_users, tl_chats) = unpack_tl_messages(res);
+            let mut names = collect_cached_peer_names(&state).await;
+            names.extend(build_sender_name_map(&tl_users, &tl_chats));
+            let mut list = Vec::new();
+            for raw_m in tl_msgs {
+                if let Some((mut cm, _)) =
+                    convert_raw_tl_message(&raw_m, chat_id, None, &names, &state.paths)
+                {
+                    cm.scheduled = true;
+                    list.push(cm);
+                }
+            }
+            list.sort_by_key(|m| m.date);
+            state.events.send(BackendEvent::ScheduledMessagesLoaded {
+                chat_id,
+                messages: list,
+            });
+        }
+        Err(err) => {
+            tracing::debug!("Failed to load scheduled messages for {chat_id}: {err}");
+        }
+    }
+}
+
+/// Delete one or more scheduled messages (`messages.deleteScheduledMessages`).
+pub async fn delete_scheduled_messages(state: Arc<BackendState>, chat_id: i64, msg_ids: Vec<i32>) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let req = tl::functions::messages::DeleteScheduledMessages {
+        peer: peer_ref.into(),
+        id: msg_ids,
+    };
+    match state.client.invoke(&req).await {
+        Ok(_) => {
+            state.toast("Scheduled message deleted", false);
+            load_scheduled_messages(state, chat_id).await;
+        }
+        Err(err) => {
+            state.toast(format!("Could not delete scheduled message: {err}"), true);
+        }
+    }
+}
+
+/// Immediately send one or more scheduled messages now (`messages.sendScheduledMessages`).
+pub async fn send_scheduled_now(state: Arc<BackendState>, chat_id: i64, msg_ids: Vec<i32>) {
+    let Some(peer_ref) = state.resolve_peer_ref(chat_id).await else {
+        return;
+    };
+    let req = tl::functions::messages::SendScheduledMessages {
+        peer: peer_ref.into(),
+        id: msg_ids,
+    };
+    match state.client.invoke(&req).await {
+        Ok(_) => {
+            state.toast("Scheduled message sent now", false);
+            load_scheduled_messages(Arc::clone(&state), chat_id).await;
+            select_chat(state, chat_id, None, true).await;
+        }
+        Err(err) => {
+            state.toast(format!("Could not send scheduled message: {err}"), true);
         }
     }
 }

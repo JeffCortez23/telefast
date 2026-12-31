@@ -297,6 +297,8 @@ mod tests {
             topic_id: None,
             text: "Hola desde Flutter 🚀".to_owned(),
             reply_to: Some(7),
+            silent: true,
+            schedule_date: Some(1_800_000_000),
         };
         let encoded = serde_json::to_string(&cmd).expect("serialize cmd");
         assert!(encoded.contains(r#""type":"SendText""#));
@@ -306,13 +308,33 @@ mod tests {
                 chat_id,
                 text,
                 reply_to,
+                silent,
+                schedule_date,
                 ..
             } => {
                 assert_eq!(chat_id, 42);
                 assert_eq!(text, "Hola desde Flutter 🚀");
                 assert_eq!(reply_to, Some(7));
+                assert!(silent);
+                assert_eq!(schedule_date, Some(1_800_000_000));
             }
             other => panic!("unexpected command: {other:?}"),
+        }
+
+        // Verify Phase 3 commands serialize cleanly for Flutter FFI
+        let p3_cmds = [
+            BackendCommand::LoadAllStories,
+            BackendCommand::LoadAccounts,
+            BackendCommand::AddAccount,
+            BackendCommand::SwitchAccount { slot_id: 1 },
+            BackendCommand::LoadScheduledMessages { chat_id: 42 },
+            BackendCommand::LoadCustomEmojis {
+                document_ids: vec![5368324170671202286],
+            },
+        ];
+        for c in p3_cmds {
+            let raw = serde_json::to_string(&c).expect("serialize phase 3 cmd");
+            let _: BackendCommand = serde_json::from_str(&raw).expect("roundtrip phase 3 cmd");
         }
 
         let evt = BackendEvent::DialogsBatch {

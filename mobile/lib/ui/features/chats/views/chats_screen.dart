@@ -14,6 +14,7 @@ import '../../conversation/views/conversation_screen.dart';
 import 'drawer_modals.dart';
 import 'forum_topics_screen.dart';
 import 'global_search_screen.dart';
+import 'stories_widgets.dart';
 
 /// Authentic TeleFast Mobile Chats screen matching modern Telegram Android/iOS Liquid Glass:
 /// - Left-aligned bold `TeleFast` title + right `⋮` quick menu (`Dark Mode`, `Archived`, `Contacts`, `Calls`, `New Group`, `Saved Messages`).
@@ -359,10 +360,15 @@ class _ChatsScreenState extends State<ChatsScreen> {
     final showFolders = repo.tweaks.showFoldersOnTop &&
         repo.folders.isNotEmpty &&
         _selectedFolderId != -1;
+    final showStories = _selectedFolderId == null &&
+        _query.isEmpty &&
+        !_unreadOnly &&
+        repo.stories.isNotEmpty;
     final showArchiveBanner = _selectedFolderId == null &&
         _query.isEmpty &&
         !_unreadOnly &&
         archivedDialogs.isNotEmpty;
+    final leadingItems = (showStories ? 1 : 0) + (showArchiveBanner ? 1 : 0);
 
     final topInset = MediaQuery.of(context).padding.top;
     final headerHeight = topInset + 102 + (showFolders ? 48 : 0);
@@ -371,7 +377,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
       body: Stack(
         children: [
           // Full-bleed scrolling chat list gliding behind Liquid Glass header & tab bar
-          if (filtered.isEmpty && !showArchiveBanner)
+          if (filtered.isEmpty && !showArchiveBanner && !showStories)
             Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -407,14 +413,38 @@ class _ChatsScreenState extends State<ChatsScreen> {
                 0,
                 MediaQuery.of(context).padding.bottom + 90,
               ),
-              itemCount: filtered.length + (showArchiveBanner ? 1 : 0),
-              separatorBuilder: (_, _) => Divider(
-                height: 0.5,
-                indent: compact ? 70 : 80,
-                color: colors.subtleBorder.withValues(alpha: 0.35),
-              ),
+              itemCount: filtered.length + leadingItems,
+              separatorBuilder: (_, idx) {
+                if (showStories && idx == 0) {
+                  return Divider(
+                    height: 0.5,
+                    color: colors.subtleBorder.withValues(alpha: 0.35),
+                  );
+                }
+                return Divider(
+                  height: 0.5,
+                  indent: compact ? 70 : 80,
+                  color: colors.subtleBorder.withValues(alpha: 0.35),
+                );
+              },
               itemBuilder: (context, index) {
-                if (showArchiveBanner && index == 0) {
+                if (showStories && index == 0) {
+                  return StoriesStrip(
+                    stories: repo.stories,
+                    onTapStory: (peerIdx) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => InAppStoryViewer(
+                            repository: repo,
+                            initialPeerIndex: peerIdx,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                }
+                final adjIndex = index - (showStories ? 1 : 0);
+                if (showArchiveBanner && adjIndex == 0) {
                   return _ArchivedRow(
                     count: archivedDialogs.length,
                     preview: archivedDialogs
@@ -425,7 +455,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
                     onTap: () => setState(() => _selectedFolderId = -1),
                   );
                 }
-                final d = filtered[index - (showArchiveBanner ? 1 : 0)];
+                final d = filtered[index - leadingItems];
                 repo.requestAvatarIfNeeded(d.peerId, d.avatarPath);
                 final draft = repo.draftFor(d.peerId);
 

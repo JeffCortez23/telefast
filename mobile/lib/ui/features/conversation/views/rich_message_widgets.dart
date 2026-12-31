@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../domain/models/telefast_models.dart';
 import '../../../core/theme.dart';
+import 'animated_sticker_widget.dart';
 
 /// Renders official Telegram rich text entities (Bold, Italic, Underline, Strike,
 /// Inline Code, Pre code block, clickable URL/TextUrl, @mentions, #hashtags,
@@ -21,6 +22,7 @@ class RichMessageText extends StatefulWidget {
     required this.outgoing,
     this.trailingSpacerWidth,
     this.onTapCommandOrMention,
+    this.customEmojiLookup,
   });
 
   final String text;
@@ -30,6 +32,7 @@ class RichMessageText extends StatefulWidget {
   final bool outgoing;
   final double? trailingSpacerWidth;
   final void Function(String token)? onTapCommandOrMention;
+  final CustomEmojiAsset? Function(int docId)? customEmojiLookup;
 
   @override
   State<RichMessageText> createState() => _RichMessageTextState();
@@ -109,12 +112,15 @@ class _RichMessageTextState extends State<RichMessageText> {
       bool isSpoiler = false;
       bool isCode = false;
       String? mentionOrCmd;
+      int? customEmojiId;
 
       for (final ent in widget.entities) {
         final es = ent.offset.clamp(0, len);
         final ee = (ent.offset + ent.length).clamp(0, len);
         if (es <= s && ee >= e) {
           switch (ent.kind) {
+            case 'CustomEmoji':
+              customEmojiId = ent.customEmojiId;
             case 'Bold':
               style = style.copyWith(fontWeight: FontWeight.w700);
             case 'Italic':
@@ -161,7 +167,20 @@ class _RichMessageTextState extends State<RichMessageText> {
         }
       }
 
-      if (isSpoiler && !_spoilersRevealed) {
+      if (customEmojiId != null && (!isSpoiler || _spoilersRevealed)) {
+        final asset = widget.customEmojiLookup?.call(customEmojiId);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: CustomEmojiInlineWidget(
+              fallbackText: seg,
+              size: (widget.fontSize * 1.28).clamp(16.0, 26.0),
+              textStyle: style,
+              asset: asset,
+            ),
+          ),
+        );
+      } else if (isSpoiler && !_spoilersRevealed) {
         spans.add(
           TextSpan(
             text: seg,

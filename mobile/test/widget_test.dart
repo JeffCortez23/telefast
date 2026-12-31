@@ -118,6 +118,115 @@ void main() {
     expect(folder.matches(groupChat.copyWith(archived: true)), isFalse);
   });
 
+  test('handles Phase 3 models and repository events cleanly', () {
+    final repo = TeleFastRepository();
+
+    repo.debugHandleBackendEvent({
+      'type': 'AccountsUpdated',
+      'data': {
+        'active_slot_id': 1,
+        'accounts': [
+          {
+            'slot_id': 0,
+            'user_id': 100,
+            'name': 'Primary',
+            'active': false,
+          },
+          {
+            'slot_id': 1,
+            'user_id': 200,
+            'name': 'Work',
+            'username': 'work_acc',
+            'active': true,
+          },
+        ],
+      },
+    });
+    expect(repo.accounts.length, 2);
+    expect(repo.activeSlotId, 1);
+
+    repo.debugHandleBackendEvent({
+      'type': 'StoriesLoaded',
+      'data': [
+        {
+          'peer_id': 501,
+          'title': 'Alice',
+          'max_read_id': 0,
+          'has_unread': true,
+          'stories': [
+            {
+              'id': 10,
+              'peer_id': 501,
+              'date': 1700000000,
+              'expire_date': 1700086400,
+              'caption': 'Sunset!',
+              'is_video': false,
+              'duration_secs': 0,
+              'seen': false,
+              'views_count': 42,
+              'reactions_count': 3,
+            },
+          ],
+        },
+      ],
+    });
+    expect(repo.stories.length, 1);
+    expect(repo.stories.first.hasUnread, isTrue);
+
+    repo.debugHandleBackendEvent({
+      'type': 'CustomEmojisLoaded',
+      'data': {
+        'items': [
+          {
+            'doc_id': 77777,
+            'png_path': '/tmp/ce_77777.png',
+            'anim_path': '/tmp/st_77777.json',
+            'is_animated': true,
+            'is_video': false,
+          },
+        ],
+      },
+    });
+    expect(repo.customEmojiFor(77777)?.isAnimated, isTrue);
+
+    repo.debugHandleBackendEvent({
+      'type': 'ScheduledMessagesLoaded',
+      'data': {
+        'chat_id': 42,
+        'messages': [
+          {
+            'id': 9001,
+            'chat_id': 42,
+            'sender_name': 'You',
+            'outgoing': true,
+            'is_service': false,
+            'text': 'Happy New Year!',
+            'date': 1800000000,
+            'edited': false,
+            'pinned': false,
+            'media': 'None',
+            'reactions': [],
+            'grouped_id': 55555,
+            'scheduled': true,
+          },
+        ],
+      },
+    });
+    final sched = repo.scheduledMessagesFor(42);
+    expect(sched.length, 1);
+    expect(sched.first.scheduled, isTrue);
+    expect(sched.first.groupedId, 55555);
+
+    const folderReq = FolderEditRequest(
+      title: 'Work',
+      emoticon: '💼',
+      groups: true,
+      excludeMuted: true,
+    );
+    expect(folderReq.toRustJson()['title'], 'Work');
+    expect(folderReq.toRustJson()['groups'], isTrue);
+  });
+
   testWidgets('renders TeleFast login screen cleanly without native library', (
     tester,
   ) async {

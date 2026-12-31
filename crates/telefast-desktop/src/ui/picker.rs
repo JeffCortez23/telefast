@@ -305,6 +305,8 @@ pub fn show_picker(
                 topic_id,
                 sticker: st,
                 reply_to,
+                silent: false,
+                schedule_date: None,
             });
         }
         app.picker_open = false;

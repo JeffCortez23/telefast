@@ -409,38 +409,76 @@ fn show_telegram_drawer(app: &mut TeleFastApp, ui: &mut Ui) {
                             Stroke::new(1.0, palette.outline),
                         );
 
-                        // Expandable account section (Sign Out / Account info)
+                        // Expandable multi-account switcher (switch slots, + Add Account, Sign Out)
                         if app.drawer_account_expanded {
                             Frame::NONE
                                 .fill(palette.surface.gamma_multiply(0.55))
                                 .inner_margin(Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(drawer_w - 24.0);
-                                    if let Some(acct) = app.account.clone() {
-                                        ui.horizontal(|ui| {
+                                    let slots = app.accounts.clone();
+                                    for slot in &slots {
+                                        let (row_rect, row_resp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), 34.0),
+                                            Sense::click(),
+                                        );
+                                        if row_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                CornerRadius::same(8),
+                                                palette.surface_hover,
+                                            );
+                                        }
+                                        let mut row_ui = ui.new_child(
+                                            egui::UiBuilder::new().max_rect(row_rect.shrink2(Vec2::new(4.0, 2.0))),
+                                        );
+                                        row_ui.horizontal(|ui| {
                                             avatar_widget(
                                                 ui,
                                                 AvatarSpec {
-                                                    peer_id: acct.id,
-                                                    title: &acct.display_name(),
-                                                    path: acct.avatar_path.as_deref(),
-                                                    size: 28.0,
-                                                    online: true,
+                                                    peer_id: slot.user_id,
+                                                    title: &slot.name,
+                                                    path: slot.avatar_path.as_deref(),
+                                                    size: 26.0,
+                                                    online: slot.active,
                                                 },
                                                 &mut app.image_cache,
                                                 &palette,
                                             );
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(acct.display_name())
-                                                        .font(font_medium(12.5))
-                                                        .color(palette.text),
+                                                    RichText::new(&slot.name)
+                                                        .font(if slot.active {
+                                                            font_semibold(12.5)
+                                                        } else {
+                                                            font_medium(12.5)
+                                                        })
+                                                        .color(if slot.active {
+                                                            palette.accent
+                                                        } else {
+                                                            palette.text
+                                                        }),
                                                 )
                                                 .truncate()
                                                 .selectable(false),
                                             );
                                         });
-                                        ui.add_space(4.0);
+                                        if row_resp.clicked() && !slot.active {
+                                            app.send_cmd(BackendCommand::SwitchAccount {
+                                                slot_id: slot.slot_id,
+                                            });
+                                            close_drawer = true;
+                                        }
+                                    }
+                                    if drawer_item(
+                                        ui,
+                                        Icon::Plus,
+                                        "Add Account",
+                                        palette.accent,
+                                        &palette,
+                                    ) {
+                                        app.send_cmd(BackendCommand::AddAccount);
+                                        close_drawer = true;
                                     }
                                     if drawer_item(
                                         ui,
