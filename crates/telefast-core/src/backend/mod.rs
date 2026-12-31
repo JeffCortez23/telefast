@@ -5,9 +5,12 @@ pub mod dialogs;
 pub mod file_loader;
 pub mod media;
 pub mod messages;
+pub mod secret_chats;
 pub mod stories;
 pub mod sync_state;
+pub mod themes;
 pub mod updates;
+pub mod webapps;
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
@@ -45,6 +48,9 @@ pub struct BackendState {
     pub media_index: RwLock<HashMap<(i64, i32), Media>>,
     pub story_media_index: RwLock<HashMap<(i64, i32), tl::enums::MessageMedia>>,
     pub accounts_store: Arc<Mutex<accounts::AccountsStore>>,
+    pub active_slot_id: u32,
+    pub secret_chats: Mutex<secret_chats::SecretChatStore>,
+    pub pending_calls: Mutex<HashMap<i64, calls::PendingCallDh>>,
     pub file_loader: Arc<file_loader::FileLoader>,
     pub media_sem: Arc<Semaphore>,
     pub avatar_sem: Arc<Semaphore>,
@@ -188,6 +194,9 @@ async fn run_backend(
             let _ = pool.runner.run().await;
         });
 
+        let secret_store =
+            secret_chats::SecretChatStore::load(&paths.secret_chats_file_for(active_slot_id));
+
         let state = Arc::new(BackendState {
             client,
             session,
@@ -201,6 +210,9 @@ async fn run_backend(
             media_index: RwLock::new(HashMap::new()),
             story_media_index: RwLock::new(HashMap::new()),
             accounts_store: Arc::clone(&accounts_store),
+            active_slot_id,
+            secret_chats: Mutex::new(secret_store),
+            pending_calls: Mutex::new(HashMap::new()),
             file_loader: Arc::new(file_loader::FileLoader::default()),
             media_sem: Arc::new(Semaphore::new(4)),
             avatar_sem: Arc::new(Semaphore::new(3)),
@@ -403,6 +415,15 @@ async fn run_backend(
                     calls::start_call(st, peer_id, video).await;
                 });
             }
+            BackendCommand::AcceptCall {
+                call_id,
+                access_hash,
+                video,
+            } => {
+                tokio::spawn(async move {
+                    calls::accept_call(st, call_id, access_hash, video).await;
+                });
+            }
             BackendCommand::DiscardCall {
                 call_id,
                 access_hash,
@@ -411,6 +432,87 @@ async fn run_backend(
             } => {
                 tokio::spawn(async move {
                     calls::discard_call(st, call_id, access_hash, duration_secs, video).await;
+                });
+            }
+            BackendCommand::RateCall {
+                call_id,
+                access_hash,
+                rating,
+                comment,
+            } => {
+                tokio::spawn(async move {
+                    calls::rate_call(st, call_id, access_hash, rating, comment).await;
+                });
+            }
+            BackendCommand::LoadSecretChats => {
+                tokio::spawn(async move {
+                    secret_chats::load_secret_chats(st).await;
+                });
+            }
+            BackendCommand::StartSecretChat { peer_id } => {
+                tokio::spawn(async move {
+                    secret_chats::start_secret_chat(st, peer_id).await;
+                });
+            }
+            BackendCommand::AcceptSecretChat { secret_chat_id } => {
+                tokio::spawn(async move {
+                    secret_chats::accept_secret_chat(st, secret_chat_id).await;
+                });
+            }
+            BackendCommand::DiscardSecretChat { secret_chat_id } => {
+                tokio::spawn(async move {
+                    secret_chats::discard_secret_chat(st, secret_chat_id).await;
+                });
+            }
+            BackendCommand::SendSecretMessage {
+                secret_chat_id,
+                text,
+            } => {
+                tokio::spawn(async move {
+                    secret_chats::send_secret_message(st, secret_chat_id, text).await;
+                });
+            }
+            BackendCommand::SetSecretChatTtl {
+                secret_chat_id,
+                ttl_secs,
+            } => {
+                tokio::spawn(async move {
+                    secret_chats::set_secret_chat_ttl(st, secret_chat_id, ttl_secs).await;
+                });
+            }
+            BackendCommand::OpenBotWebApp {
+                bot_peer_id,
+                chat_peer_id,
+                url,
+                start_param,
+                is_dark,
+                bg_hex,
+                text_hex,
+                accent_hex,
+            } => {
+                tokio::spawn(async move {
+                    webapps::open_bot_web_app(
+                        st,
+                        bot_peer_id,
+                        chat_peer_id,
+                        url,
+                        start_param,
+                        is_dark,
+                        bg_hex,
+                        text_hex,
+                        accent_hex,
+                    )
+                    .await;
+                });
+            }
+            BackendCommand::LoadCloudThemes => {
+                tokio::spawn(async move {
+                    themes::load_cloud_themes(st).await;
+                });
+            }
+            BackendCommand::SetChatTheme { chat_id, emoticon } => {
+                tokio::spawn(async move {
+                    themes::set_chat_theme(st, chat_id, emoticon).await;
                 });
             }
             BackendCommand::SendSticker {
@@ -877,6 +979,12 @@ pub async fn on_authorized(state: Arc<BackendState>) {
     let st_diff = Arc::clone(&state);
     tokio::spawn(async move {
         sync_state::sync_difference(st_diff).await;
+    });
+
+    // Load persisted local E2EE Secret Chats immediately (zero network cost).
+    let st_sec = Arc::clone(&state);
+    tokio::spawn(async move {
+        secret_chats::load_secret_chats(st_sec).await;
     });
 
     // Load dialogs + folders progressively. Stickers are spawned ONLY AFTER initial

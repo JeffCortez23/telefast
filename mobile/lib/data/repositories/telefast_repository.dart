@@ -67,6 +67,11 @@ class TeleFastRepository extends ChangeNotifier {
   final List<PeerStoriesSummary> _stories = [];
   final List<AccountSlot> _accounts = [];
   int _activeSlotId = 0;
+  final List<SecretChatSummary> _secretChats = [];
+  final Map<int, List<SecretMessage>> _secretMessagesByChat = {};
+  final List<CloudThemeItem> _cloudThemes = [];
+  final List<CloudWallpaperItem> _cloudWallpapers = [];
+  CloudThemeItem? _activeCloudTheme;
   final Set<int> _requestedAvatars = {};
   final Set<String> _requestedPreviews = {};
 
@@ -140,6 +145,26 @@ class TeleFastRepository extends ChangeNotifier {
   final StreamController<BotCallbackNotice> _botCallbackController =
       StreamController<BotCallbackNotice>.broadcast();
   Stream<BotCallbackNotice> get botCallbacks => _botCallbackController.stream;
+
+  final StreamController<WebAppOpenedNotice> _webAppOpenedController =
+      StreamController<WebAppOpenedNotice>.broadcast();
+  Stream<WebAppOpenedNotice> get webAppsOpened =>
+      _webAppOpenedController.stream;
+
+  List<SecretChatSummary> get secretChats => List.unmodifiable(_secretChats);
+  List<SecretMessage> secretMessagesFor(int secretChatId) =>
+      List.unmodifiable(_secretMessagesByChat[secretChatId] ?? const []);
+  SecretChatSummary? secretChatById(int secretChatId) {
+    for (final c in _secretChats) {
+      if (c.id == secretChatId) return c;
+    }
+    return null;
+  }
+
+  List<CloudThemeItem> get cloudThemes => List.unmodifiable(_cloudThemes);
+  List<CloudWallpaperItem> get cloudWallpapers =>
+      List.unmodifiable(_cloudWallpapers);
+  CloudThemeItem? get activeCloudTheme => _activeCloudTheme;
 
   PeerFullInfo? peerFullInfoFor(int peerId) => _fullInfoByPeer[peerId];
 
@@ -658,6 +683,91 @@ class TeleFastRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  void acceptCall() {
+    final current = _activeCall;
+    if (current == null || current.callId == 0) return;
+    _safeSend('AcceptCall', {
+      'call_id': current.callId,
+      'access_hash': current.accessHash,
+      'video': current.video,
+    });
+  }
+
+  void rateCall(int callId, int accessHash, int rating, {String comment = ''}) {
+    if (callId == 0) return;
+    _safeSend('RateCall', {
+      'call_id': callId,
+      'access_hash': accessHash,
+      'rating': rating,
+      'comment': comment,
+    });
+  }
+
+  void loadSecretChats() => _safeSend('LoadSecretChats');
+
+  void startSecretChat(int peerId) =>
+      _safeSend('StartSecretChat', {'peer_id': peerId});
+
+  void acceptSecretChat(int secretChatId) =>
+      _safeSend('AcceptSecretChat', {'secret_chat_id': secretChatId});
+
+  void discardSecretChat(int secretChatId) =>
+      _safeSend('DiscardSecretChat', {'secret_chat_id': secretChatId});
+
+  void sendSecretMessage(int secretChatId, String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _safeSend('SendSecretMessage', {
+      'secret_chat_id': secretChatId,
+      'text': trimmed,
+    });
+  }
+
+  void setSecretChatTtl(int secretChatId, int ttlSecs) {
+    _safeSend('SetSecretChatTtl', {
+      'secret_chat_id': secretChatId,
+      'ttl_secs': ttlSecs,
+    });
+  }
+
+  void openBotWebApp({
+    required int botPeerId,
+    int? chatPeerId,
+    String? url,
+    String? startParam,
+    required bool isDark,
+    String bgHex = '',
+    String textHex = '',
+    String accentHex = '',
+  }) {
+    _safeSend('OpenBotWebApp', {
+      'bot_peer_id': botPeerId,
+      'chat_peer_id': chatPeerId,
+      'url': url,
+      'start_param': startParam,
+      'is_dark': isDark,
+      'bg_hex': bgHex,
+      'text_hex': textHex,
+      'accent_hex': accentHex,
+    });
+  }
+
+  void loadCloudThemes() => _safeSend('LoadCloudThemes');
+
+  void setChatTheme(int chatId, String? emoticon) {
+    _safeSend('SetChatTheme', {
+      'chat_id': chatId,
+      'emoticon': emoticon,
+    });
+  }
+
+  void applyCloudTheme(CloudThemeItem theme) {
+    _activeCloudTheme = theme;
+    final nextMode =
+        theme.isDark ? TeleFastThemeMode.telegramNight : TeleFastThemeMode.light;
+    updateSettings(_settings.copyWith(themeMode: nextMode));
+  }
+
   void clearEndedCall() {
     _activeCall = null;
     notifyListeners();
@@ -792,6 +902,8 @@ class TeleFastRepository extends ChangeNotifier {
     _fullInfoByPeer.clear();
     _scheduledByChat.clear();
     _stories.clear();
+    _secretChats.clear();
+    _secretMessagesByChat.clear();
     _contacts.clear();
     _calls.clear();
     _sessions.clear();
@@ -1624,6 +1736,13 @@ class TeleFastRepository extends ChangeNotifier {
         final phase = (map['phase'] as String?) ?? 'Ended';
         final incomingPeerId = (map['peer_id'] as num?)?.toInt() ?? 0;
         final prev = _activeCall;
+        final emojis = (map['emojis'] as List<dynamic>? ?? const [])
+            .map((e) => e.toString())
+            .toList();
+        final endpoints = (map['endpoints'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(CallEndpoint.fromJson)
+            .toList();
         _activeCall = ActiveCallState(
           callId: (map['call_id'] as num?)?.toInt() ?? (prev?.callId ?? 0),
           accessHash:
@@ -1635,7 +1754,85 @@ class TeleFastRepository extends ChangeNotifier {
           video: (map['video'] as bool?) ?? (prev?.video ?? false),
           phase: phase,
           detail: map['detail'] as String?,
+          incoming: (map['incoming'] as bool?) ?? (prev?.incoming ?? false),
+          emojis: emojis.isNotEmpty ? emojis : (prev?.emojis ?? const []),
+          endpoints:
+              endpoints.isNotEmpty ? endpoints : (prev?.endpoints ?? const []),
         );
+        notifyListeners();
+
+      case 'SecretChatsLoaded':
+        final map = data as Map<String, dynamic>;
+        final chats = (map['chats'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(SecretChatSummary.fromJson)
+            .toList();
+        final msgsRaw =
+            map['messages_by_chat'] as Map<String, dynamic>? ?? const {};
+        _secretChats
+          ..clear()
+          ..addAll(chats);
+        _secretMessagesByChat.clear();
+        for (final entry in msgsRaw.entries) {
+          final cid = int.tryParse(entry.key);
+          if (cid == null) continue;
+          final list = (entry.value as List<dynamic>? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(SecretMessage.fromJson)
+              .toList();
+          _secretMessagesByChat[cid] = list;
+        }
+        notifyListeners();
+
+      case 'SecretChatUpdated':
+        final summary =
+            SecretChatSummary.fromJson(data as Map<String, dynamic>);
+        final idx = _secretChats.indexWhere((c) => c.id == summary.id);
+        if (idx >= 0) {
+          _secretChats[idx] = summary;
+        } else {
+          _secretChats.insert(0, summary);
+        }
+        notifyListeners();
+
+      case 'SecretMessageReceived':
+        final msg = SecretMessage.fromJson(data as Map<String, dynamic>);
+        final list = List<SecretMessage>.from(
+          _secretMessagesByChat[msg.secretChatId] ?? const [],
+        );
+        if (!list.any((m) => m.id == msg.id)) {
+          list.add(msg);
+        }
+        _secretMessagesByChat[msg.secretChatId] = list;
+        notifyListeners();
+
+      case 'WebAppOpened':
+        final map = data as Map<String, dynamic>;
+        _webAppOpenedController.add(
+          WebAppOpenedNotice(
+            queryId: (map['query_id'] as num?)?.toInt(),
+            url: (map['url'] as String?) ?? '',
+            botTitle: (map['bot_title'] as String?) ?? 'Telegram Mini App',
+            botPeerId: (map['bot_peer_id'] as num?)?.toInt() ?? 0,
+          ),
+        );
+
+      case 'CloudThemesLoaded':
+        final map = data as Map<String, dynamic>;
+        _cloudThemes
+          ..clear()
+          ..addAll(
+            (map['themes'] as List<dynamic>? ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .map(CloudThemeItem.fromJson),
+          );
+        _cloudWallpapers
+          ..clear()
+          ..addAll(
+            (map['wallpapers'] as List<dynamic>? ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .map(CloudWallpaperItem.fromJson),
+          );
         notifyListeners();
 
       case 'ActiveSessionsLoaded':
@@ -1754,6 +1951,7 @@ class TeleFastRepository extends ChangeNotifier {
     _chatCreatedController.close();
     _jumpToMessageController.close();
     _botCallbackController.close();
+    _webAppOpenedController.close();
     _ffi.dispose();
     super.dispose();
   }

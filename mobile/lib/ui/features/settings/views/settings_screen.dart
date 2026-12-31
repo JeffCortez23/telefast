@@ -823,6 +823,125 @@ class AppearanceSettingsScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
+              // Telegram Cloud Themes (`account.getThemes`)
+              Row(
+                children: [
+                  const Expanded(child: _GroupHeader('TELEGRAM CLOUD THEMES')),
+                  TextButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      repository.loadCloudThemes();
+                    },
+                    icon: const Icon(CupertinoIcons.cloud_download, size: 15),
+                    label: const Text('Sync', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+              ),
+              if (repository.cloudThemes.isEmpty)
+                _IosSettingsGroup(
+                  children: [
+                    ListTile(
+                      leading: Icon(
+                        CupertinoIcons.cloud,
+                        color: theme.colorScheme.primary,
+                      ),
+                      title: const Text('Sync Telegram Cloud Themes'),
+                      subtitle: Text(
+                        'Fetch official dark/light themes from Telegram',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: colors.secondaryText,
+                        ),
+                      ),
+                      onTap: repository.loadCloudThemes,
+                    ),
+                  ],
+                )
+              else
+                SizedBox(
+                  height: 92,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: repository.cloudThemes.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (_, idx) {
+                      final ct = repository.cloudThemes[idx];
+                      final selected = repository.activeCloudTheme?.id == ct.id &&
+                          repository.activeCloudTheme?.isDark == ct.isDark;
+                      final bgColors = ct.wallpaperColors.length >= 2
+                          ? ct.wallpaperColors.take(2).map(Color.new).toList()
+                          : [
+                              ct.isDark
+                                  ? const Color(0xFF17212B)
+                                  : const Color(0xFFE7EFF7),
+                              Color(ct.accentArgb).withValues(alpha: 0.42),
+                            ];
+                      return GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          repository.applyCloudTheme(ct);
+                        },
+                        child: Container(
+                          width: 92,
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: bgColors,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: selected
+                                  ? theme.colorScheme.primary
+                                  : Colors.white.withValues(alpha: 0.25),
+                              width: selected ? 2.4 : 1,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Container(
+                                    width: 16,
+                                    height: 16,
+                                    decoration: BoxDecoration(
+                                      color: Color(ct.accentArgb),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  if (ct.emoticon != null)
+                                    Text(
+                                      ct.emoticon!,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                ],
+                              ),
+                              Text(
+                                ct.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: ct.isDark
+                                      ? Colors.white
+                                      : const Color(0xFF111111),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              const SizedBox(height: 16),
+
               _GroupHeader('ACCENT COLOR'),
               _IosSettingsGroup(
                 children: [

@@ -11,6 +11,7 @@ import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../camera/views/in_app_camera_screen.dart';
 import '../../conversation/views/conversation_screen.dart';
+import '../../secret/views/secret_chat_screen.dart';
 import 'drawer_modals.dart';
 import 'forum_topics_screen.dart';
 import 'global_search_screen.dart';
@@ -278,6 +279,17 @@ class _ChatsScreenState extends State<ChatsScreen> {
             },
             child: const Text('New Channel'),
           ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SecretChatsListScreen(repository: repo),
+                ),
+              );
+            },
+            child: const Text('Secret Chats (E2EE) 🔒'),
+          ),
           if (repo.account != null)
             CupertinoActionSheetAction(
               onPressed: () {
@@ -364,11 +376,17 @@ class _ChatsScreenState extends State<ChatsScreen> {
         _query.isEmpty &&
         !_unreadOnly &&
         repo.stories.isNotEmpty;
+    final showSecretRow = _selectedFolderId == null &&
+        _query.isEmpty &&
+        !_unreadOnly &&
+        repo.secretChats.isNotEmpty;
     final showArchiveBanner = _selectedFolderId == null &&
         _query.isEmpty &&
         !_unreadOnly &&
         archivedDialogs.isNotEmpty;
-    final leadingItems = (showStories ? 1 : 0) + (showArchiveBanner ? 1 : 0);
+    final leadingItems = (showStories ? 1 : 0) +
+        (showSecretRow ? 1 : 0) +
+        (showArchiveBanner ? 1 : 0);
 
     final topInset = MediaQuery.of(context).padding.top;
     final headerHeight = topInset + 102 + (showFolders ? 48 : 0);
@@ -444,7 +462,75 @@ class _ChatsScreenState extends State<ChatsScreen> {
                   );
                 }
                 final adjIndex = index - (showStories ? 1 : 0);
-                if (showArchiveBanner && adjIndex == 0) {
+                if (showSecretRow && adjIndex == 0) {
+                  return InkWell(
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              SecretChatsListScreen(repository: repo),
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF34C759)
+                                  .withValues(alpha: 0.16),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.lock_shield_fill,
+                              color: Color(0xFF34C759),
+                              size: 23,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Secret Chats (E2EE)',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF34C759),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${repo.secretChats.length} end-to-end encrypted chat(s)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: colors.secondaryText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            CupertinoIcons.chevron_forward,
+                            size: 16,
+                            color: colors.secondaryText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+                final archIndex = adjIndex - (showSecretRow ? 1 : 0);
+                if (showArchiveBanner && archIndex == 0) {
                   return _ArchivedRow(
                     count: archivedDialogs.length,
                     preview: archivedDialogs

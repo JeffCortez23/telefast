@@ -321,8 +321,8 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        // Verify Phase 3 commands serialize cleanly for Flutter FFI
-        let p3_cmds = [
+        // Verify Phase 3 & Phase 4 commands serialize cleanly for Flutter FFI
+        let p34_cmds = [
             BackendCommand::LoadAllStories,
             BackendCommand::LoadAccounts,
             BackendCommand::AddAccount,
@@ -331,10 +331,46 @@ mod tests {
             BackendCommand::LoadCustomEmojis {
                 document_ids: vec![5368324170671202286],
             },
+            BackendCommand::LoadSecretChats,
+            BackendCommand::StartSecretChat { peer_id: 99 },
+            BackendCommand::SendSecretMessage {
+                secret_chat_id: 7,
+                text: "E2EE".to_owned(),
+            },
+            BackendCommand::SetSecretChatTtl {
+                secret_chat_id: 7,
+                ttl_secs: 30,
+            },
+            BackendCommand::AcceptCall {
+                call_id: 11,
+                access_hash: 22,
+                video: true,
+            },
+            BackendCommand::RateCall {
+                call_id: 11,
+                access_hash: 22,
+                rating: 5,
+                comment: "Crystal clear".to_owned(),
+            },
+            BackendCommand::OpenBotWebApp {
+                bot_peer_id: 123,
+                chat_peer_id: Some(123),
+                url: Some("https://example.com".to_owned()),
+                start_param: None,
+                is_dark: true,
+                bg_hex: "#1C1C1E".to_owned(),
+                text_hex: "#FFFFFF".to_owned(),
+                accent_hex: "#007AFF".to_owned(),
+            },
+            BackendCommand::LoadCloudThemes,
+            BackendCommand::SetChatTheme {
+                chat_id: 42,
+                emoticon: Some("❤️".to_owned()),
+            },
         ];
-        for c in p3_cmds {
-            let raw = serde_json::to_string(&c).expect("serialize phase 3 cmd");
-            let _: BackendCommand = serde_json::from_str(&raw).expect("roundtrip phase 3 cmd");
+        for c in p34_cmds {
+            let raw = serde_json::to_string(&c).expect("serialize phase 3/4 cmd");
+            let _: BackendCommand = serde_json::from_str(&raw).expect("roundtrip phase 3/4 cmd");
         }
 
         let evt = BackendEvent::DialogsBatch {

@@ -448,6 +448,8 @@ pub struct InlineButton {
     pub url: Option<String>,
     #[serde(default)]
     pub callback_data_b64: Option<String>,
+    #[serde(default)]
+    pub is_web_app: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -681,6 +683,67 @@ pub struct FolderEditRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretChatSummary {
+    pub id: i32,
+    pub access_hash: i64,
+    pub peer_id: i64,
+    pub peer_title: String,
+    pub avatar_path: Option<PathBuf>,
+    pub state: String,
+    pub is_creator: bool,
+    pub key_fingerprint: i64,
+    pub key_visual_hex: String,
+    pub key_emojis: Vec<String>,
+    pub ttl_secs: i32,
+    pub last_message_text: String,
+    pub last_message_date: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretMessage {
+    pub id: i64,
+    pub secret_chat_id: i32,
+    pub outgoing: bool,
+    pub text: String,
+    pub date: i64,
+    pub ttl_secs: i32,
+    pub is_service: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallEndpoint {
+    pub id: i64,
+    pub ip: String,
+    pub port: i32,
+    pub is_webrtc: bool,
+    pub turn: bool,
+    pub stun: bool,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudThemeItem {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub emoticon: Option<String>,
+    pub is_dark: bool,
+    pub accent_argb: u32,
+    pub outbox_accent_argb: Option<u32>,
+    pub message_colors: Vec<u32>,
+    pub wallpaper_colors: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudWallpaperItem {
+    pub id: i64,
+    pub slug: String,
+    pub is_dark: bool,
+    pub colors: Vec<u32>,
+    pub emoticon: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerPack {
     pub id: i64,
     pub title: String,
@@ -810,11 +873,62 @@ pub enum BackendCommand {
         peer_id: i64,
         video: bool,
     },
+    AcceptCall {
+        call_id: i64,
+        access_hash: i64,
+        video: bool,
+    },
     DiscardCall {
         call_id: i64,
         access_hash: i64,
         duration_secs: i32,
         video: bool,
+    },
+    RateCall {
+        call_id: i64,
+        access_hash: i64,
+        rating: i32,
+        comment: String,
+    },
+    LoadSecretChats,
+    StartSecretChat {
+        peer_id: i64,
+    },
+    AcceptSecretChat {
+        secret_chat_id: i32,
+    },
+    DiscardSecretChat {
+        secret_chat_id: i32,
+    },
+    SendSecretMessage {
+        secret_chat_id: i32,
+        text: String,
+    },
+    SetSecretChatTtl {
+        secret_chat_id: i32,
+        ttl_secs: i32,
+    },
+    OpenBotWebApp {
+        bot_peer_id: i64,
+        #[serde(default)]
+        chat_peer_id: Option<i64>,
+        #[serde(default)]
+        url: Option<String>,
+        #[serde(default)]
+        start_param: Option<String>,
+        #[serde(default)]
+        is_dark: bool,
+        #[serde(default)]
+        bg_hex: String,
+        #[serde(default)]
+        text_hex: String,
+        #[serde(default)]
+        accent_hex: String,
+    },
+    LoadCloudThemes,
+    SetChatTheme {
+        chat_id: i64,
+        emoticon: Option<String>,
     },
     SendSticker {
         chat_id: i64,
@@ -1130,6 +1244,28 @@ pub enum BackendEvent {
         video: bool,
         phase: String,
         detail: Option<String>,
+        #[serde(default)]
+        incoming: bool,
+        #[serde(default)]
+        emojis: Vec<String>,
+        #[serde(default)]
+        endpoints: Vec<CallEndpoint>,
+    },
+    SecretChatsLoaded {
+        chats: Vec<SecretChatSummary>,
+        messages_by_chat: std::collections::HashMap<i32, Vec<SecretMessage>>,
+    },
+    SecretChatUpdated(SecretChatSummary),
+    SecretMessageReceived(SecretMessage),
+    WebAppOpened {
+        query_id: Option<i64>,
+        url: String,
+        bot_title: String,
+        bot_peer_id: i64,
+    },
+    CloudThemesLoaded {
+        themes: Vec<CloudThemeItem>,
+        wallpapers: Vec<CloudWallpaperItem>,
     },
     ChatCreated {
         chat_id: i64,

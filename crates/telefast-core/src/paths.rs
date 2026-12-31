@@ -129,6 +129,16 @@ impl AppPaths {
         self.data_dir.join("accounts.json")
     }
 
+    /// Persistent local store for E2EE Secret Chats & keys for a given account slot.
+    #[must_use]
+    pub fn secret_chats_file_for(&self, slot_id: u32) -> PathBuf {
+        if slot_id == 0 {
+            self.data_dir.join("secret_chats.json")
+        } else {
+            self.account_dir(slot_id).join("secret_chats.json")
+        }
+    }
+
     /// Cached avatar image path for a peer.
     #[must_use]
     pub fn avatar_path(&self, peer_id: i64) -> PathBuf {

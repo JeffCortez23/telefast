@@ -144,6 +144,10 @@ pub fn spawn_load_dialogs(state: Arc<BackendState>) {
         tokio::spawn(async move {
             crate::backend::stories::load_all_stories(st_stories).await;
         });
+        let st_themes = Arc::clone(&state);
+        tokio::spawn(async move {
+            crate::backend::themes::load_cloud_themes(st_themes).await;
+        });
 
         // Fallback prefetch if account had fewer than 20 dialogs.
         if !early_prefetched {

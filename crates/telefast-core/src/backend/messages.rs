@@ -941,6 +941,7 @@ fn extract_inline_keyboard(raw: &tl::enums::Message) -> Vec<Vec<InlineButton>> {
                             text: btn.text.clone(),
                             url: Some(u.url.clone()),
                             callback_data_b64: None,
+                            is_web_app: false,
                         }),
                         tl::enums::InlineButtonType::Callback(c) => Some(InlineButton {
                             text: btn.text.clone(),
@@ -948,16 +949,19 @@ fn extract_inline_keyboard(raw: &tl::enums::Message) -> Vec<Vec<InlineButton>> {
                             callback_data_b64: Some(
                                 base64::engine::general_purpose::STANDARD.encode(&c.data),
                             ),
+                            is_web_app: false,
                         }),
                         tl::enums::InlineButtonType::UrlAuth(u) => Some(InlineButton {
                             text: btn.text.clone(),
                             url: Some(u.url.clone()),
                             callback_data_b64: None,
+                            is_web_app: false,
                         }),
                         tl::enums::InlineButtonType::WebView(w) => Some(InlineButton {
                             text: btn.text.clone(),
                             url: Some(w.url.clone()),
                             callback_data_b64: None,
+                            is_web_app: true,
                         }),
                         _ => None,
                     }

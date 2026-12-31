@@ -20,6 +20,7 @@ import '../../../core/theme.dart';
 import '../../../core/widgets/avatar_view.dart';
 import '../../calls/views/call_screen.dart';
 import '../../camera/views/in_app_camera_screen.dart';
+import '../../secret/views/secret_chat_screen.dart';
 import 'animated_sticker_widget.dart';
 import 'chat_info_screen.dart';
 import 'emoji_sticker_picker.dart';
@@ -392,6 +393,43 @@ class _ConversationScreenState extends State<ConversationScreen> {
           repository: widget.repository,
           chatId: widget.chatId,
           chatTitle: chatTitle,
+        ),
+      ),
+    );
+  }
+
+  void _showCloudChatThemePicker() {
+    const presets = <(String?, String)>[
+      (null, 'Default Theme'),
+      ('❤️', '❤️ Love'),
+      ('🥑', '🥑 Avocado'),
+      ('❄️', '❄️ Frost'),
+      ('🔮', '🔮 Mystic'),
+      ('🌈', '🌈 Rainbow'),
+      ('🎃', '🎃 Pumpkin'),
+      ('🦆', '🦆 Duck'),
+    ];
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('Chat Theme (Cloud Synced)'),
+        message: const Text(
+          'Applies to both participants across all Telegram clients.',
+        ),
+        actions: [
+          for (final (em, label) in presets)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.repository.setChatTheme(widget.chatId, em);
+              },
+              child: Text(label),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
         ),
       ),
     );
@@ -1688,6 +1726,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                                                 msg.id,
                                                                 data,
                                                               ),
+                                                      onOpenWebApp: (url) {
+                                                        final isDark =
+                                                            theme.brightness ==
+                                                            Brightness.dark;
+                                                        repo.openBotWebApp(
+                                                          botPeerId:
+                                                              msg.senderId ??
+                                                              widget.chatId,
+                                                          chatPeerId:
+                                                              widget.chatId,
+                                                          url: url,
+                                                          isDark: isDark,
+                                                        );
+                                                      },
                                                       onTapCommand: (tok) {
                                                         if (tok
                                                             .startsWith('/')) {
@@ -2125,6 +2177,27 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                               _openScheduledMessages(
                                                 headerTitle,
                                               );
+                                            case 'chat_theme':
+                                              _showCloudChatThemePicker();
+                                            case 'secret_chat':
+                                              repo.startSecretChat(
+                                                widget.chatId,
+                                              );
+                                              Navigator.of(context).push(
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      SecretChatsListScreen(
+                                                    repository: repo,
+                                                  ),
+                                                ),
+                                              );
+                                            case 'mini_app':
+                                              repo.openBotWebApp(
+                                                botPeerId: widget.chatId,
+                                                chatPeerId: widget.chatId,
+                                                isDark: theme.brightness ==
+                                                    Brightness.dark,
+                                              );
                                             case 'video_call':
                                               CallScreen.launch(
                                                 context,
@@ -2199,6 +2272,52 @@ class _ConversationScreenState extends State<ConversationScreen> {
                                               ],
                                             ),
                                           ),
+                                          const PopupMenuItem(
+                                            value: 'chat_theme',
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  CupertinoIcons.paintbrush,
+                                                  size: 18,
+                                                ),
+                                                SizedBox(width: 10),
+                                                Text('Chat Theme'),
+                                              ],
+                                            ),
+                                          ),
+                                          if (dialog?.peerKind ==
+                                                  PeerKind.user &&
+                                              dialog?.isBot != true &&
+                                              dialog?.peerId !=
+                                                  repo.account?.id)
+                                            const PopupMenuItem(
+                                              value: 'secret_chat',
+                                              child: Row(
+                                                children: [
+                                                  Icon(
+                                                    CupertinoIcons.lock_fill,
+                                                    size: 18,
+                                                    color: Color(0xFF34C759),
+                                                  ),
+                                                  SizedBox(width: 10),
+                                                  Text('Start Secret Chat'),
+                                                ],
+                                              ),
+                                            ),
+                                          if (dialog?.isBot == true)
+                                            const PopupMenuItem(
+                                              value: 'mini_app',
+                                              child: Row(
+                                                children: [
+                                                  Icon(
+                                                    CupertinoIcons.app_badge,
+                                                    size: 18,
+                                                  ),
+                                                  SizedBox(width: 10),
+                                                  Text('Open Mini App'),
+                                                ],
+                                              ),
+                                            ),
                                           if (dialog?.peerKind ==
                                                   PeerKind.user &&
                                               dialog?.peerId !=
@@ -2877,6 +2996,7 @@ class _IosMessageRow extends StatelessWidget {
     required this.onDownloadMedia,
     required this.onVotePoll,
     required this.onPressInlineButton,
+    this.onOpenWebApp,
     this.onTapCommand,
   });
 
@@ -2903,6 +3023,7 @@ class _IosMessageRow extends StatelessWidget {
   final VoidCallback onDownloadMedia;
   final void Function(List<String> optionsB64) onVotePoll;
   final void Function(String dataB64) onPressInlineButton;
+  final void Function(String url)? onOpenWebApp;
   final void Function(String token)? onTapCommand;
 
   @override
@@ -3787,6 +3908,7 @@ class _IosMessageRow extends StatelessWidget {
                       rows: message.inlineKeyboard,
                       maxWidth: maxWidth,
                       onPressCallback: onPressInlineButton,
+                      onOpenWebApp: onOpenWebApp,
                     ),
                 ],
               ),

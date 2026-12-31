@@ -10,7 +10,7 @@ use grammers_session::updates::UpdatesLike;
 use grammers_tl_types as tl;
 use tokio::sync::mpsc;
 
-use crate::backend::{BackendState, media, messages};
+use crate::backend::{BackendState, calls, media, messages, secret_chats};
 use crate::model::{BackendEvent, MediaKind};
 
 /// Self-healing live MTProto update stream handling `NewMessage`, `MessageEdited`,
@@ -215,6 +215,31 @@ fn handle_raw_update(state: &Arc<BackendState>, raw: tl::enums::Update) {
                     unread_count: r.still_unread_count.max(0),
                 });
             }
+        }
+        tl::enums::Update::Encryption(enc) => {
+            let st = Arc::clone(state);
+            tokio::spawn(async move {
+                secret_chats::handle_encryption_update(st, enc.chat).await;
+            });
+        }
+        tl::enums::Update::NewEncryptedMessage(enc_msg) => {
+            let st = Arc::clone(state);
+            tokio::spawn(async move {
+                secret_chats::handle_new_encrypted_message(st, enc_msg.message).await;
+            });
+        }
+        tl::enums::Update::PhoneCall(pc) => {
+            let st = Arc::clone(state);
+            tokio::spawn(async move {
+                calls::handle_phone_call_update(st, pc.phone_call).await;
+            });
+        }
+        tl::enums::Update::PhoneCallSignalingData(sig) => {
+            tracing::debug!(
+                "Received WebRTC call signaling packet ({} bytes) for call {}",
+                sig.data.len(),
+                sig.phone_call_id
+            );
         }
         _ => {}
     }

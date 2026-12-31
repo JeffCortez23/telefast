@@ -425,11 +425,13 @@ class InlineKeyboardWidget extends StatelessWidget {
     required this.rows,
     required this.maxWidth,
     required this.onPressCallback,
+    this.onOpenWebApp,
   });
 
   final List<List<InlineButton>> rows;
   final double maxWidth;
   final void Function(String dataB64) onPressCallback;
+  final void Function(String url)? onOpenWebApp;
 
   @override
   Widget build(BuildContext context) {
@@ -459,7 +461,13 @@ class InlineKeyboardWidget extends StatelessWidget {
                             onTap: () {
                               HapticFeedback.lightImpact();
                               final btn = row[i];
-                              if (btn.url != null && btn.url!.isNotEmpty) {
+                              if (btn.isWebApp &&
+                                  btn.url != null &&
+                                  btn.url!.isNotEmpty &&
+                                  onOpenWebApp != null) {
+                                onOpenWebApp!(btn.url!);
+                              } else if (btn.url != null &&
+                                  btn.url!.isNotEmpty) {
                                 final uri = Uri.tryParse(btn.url!);
                                 if (uri != null) {
                                   launchUrl(

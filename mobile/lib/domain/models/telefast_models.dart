@@ -770,17 +770,20 @@ class InlineButton {
     required this.text,
     this.url,
     this.callbackDataB64,
+    this.isWebApp = false,
   });
 
   final String text;
   final String? url;
   final String? callbackDataB64;
+  final bool isWebApp;
 
   factory InlineButton.fromJson(Map<String, dynamic> json) {
     return InlineButton(
       text: (json['text'] as String?) ?? '',
       url: json['url'] as String?,
       callbackDataB64: json['callback_data_b64'] as String?,
+      isWebApp: (json['is_web_app'] as bool?) ?? false,
     );
   }
 }
@@ -1035,6 +1038,38 @@ class MessageMedia {
   }
 }
 
+class CallEndpoint {
+  const CallEndpoint({
+    required this.id,
+    required this.ip,
+    required this.port,
+    required this.isWebrtc,
+    required this.turn,
+    required this.stun,
+    required this.username,
+  });
+
+  final int id;
+  final String ip;
+  final int port;
+  final bool isWebrtc;
+  final bool turn;
+  final bool stun;
+  final String username;
+
+  factory CallEndpoint.fromJson(Map<String, dynamic> json) {
+    return CallEndpoint(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      ip: (json['ip'] as String?) ?? '',
+      port: (json['port'] as num?)?.toInt() ?? 0,
+      isWebrtc: (json['is_webrtc'] as bool?) ?? false,
+      turn: (json['turn'] as bool?) ?? false,
+      stun: (json['stun'] as bool?) ?? false,
+      username: (json['username'] as String?) ?? '',
+    );
+  }
+}
+
 class ActiveCallState {
   const ActiveCallState({
     required this.callId,
@@ -1044,6 +1079,9 @@ class ActiveCallState {
     required this.video,
     required this.phase,
     this.detail,
+    this.incoming = false,
+    this.emojis = const [],
+    this.endpoints = const [],
   });
 
   final int callId;
@@ -1053,8 +1091,185 @@ class ActiveCallState {
   final bool video;
   final String phase;
   final String? detail;
+  final bool incoming;
+  final List<String> emojis;
+  final List<CallEndpoint> endpoints;
 
   bool get isEnded => phase == 'Ended' || phase == 'Failed';
+  bool get isIncomingRinging => incoming && phase == 'Incoming';
+}
+
+class SecretChatSummary {
+  const SecretChatSummary({
+    required this.id,
+    required this.accessHash,
+    required this.peerId,
+    required this.peerTitle,
+    this.avatarPath,
+    required this.state,
+    required this.isCreator,
+    required this.keyFingerprint,
+    required this.keyVisualHex,
+    required this.keyEmojis,
+    required this.ttlSecs,
+    required this.lastMessageText,
+    required this.lastMessageDate,
+  });
+
+  final int id;
+  final int accessHash;
+  final int peerId;
+  final String peerTitle;
+  final String? avatarPath;
+  final String state;
+  final bool isCreator;
+  final int keyFingerprint;
+  final String keyVisualHex;
+  final List<String> keyEmojis;
+  final int ttlSecs;
+  final String lastMessageText;
+  final int lastMessageDate;
+
+  bool get isActive => state == 'Active';
+  bool get isRequested => state == 'Requested';
+  bool get isWaiting => state == 'Waiting';
+  bool get isDiscarded => state == 'Discarded';
+
+  factory SecretChatSummary.fromJson(Map<String, dynamic> json) {
+    return SecretChatSummary(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      accessHash: (json['access_hash'] as num?)?.toInt() ?? 0,
+      peerId: (json['peer_id'] as num?)?.toInt() ?? 0,
+      peerTitle: (json['peer_title'] as String?) ?? 'Secret Chat',
+      avatarPath: json['avatar_path'] as String?,
+      state: (json['state'] as String?) ?? 'Waiting',
+      isCreator: (json['is_creator'] as bool?) ?? false,
+      keyFingerprint: (json['key_fingerprint'] as num?)?.toInt() ?? 0,
+      keyVisualHex: (json['key_visual_hex'] as String?) ?? '',
+      keyEmojis: (json['key_emojis'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      ttlSecs: (json['ttl_secs'] as num?)?.toInt() ?? 0,
+      lastMessageText: (json['last_message_text'] as String?) ?? '',
+      lastMessageDate: (json['last_message_date'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class SecretMessage {
+  const SecretMessage({
+    required this.id,
+    required this.secretChatId,
+    required this.outgoing,
+    required this.text,
+    required this.date,
+    required this.ttlSecs,
+    required this.isService,
+  });
+
+  final int id;
+  final int secretChatId;
+  final bool outgoing;
+  final String text;
+  final int date;
+  final int ttlSecs;
+  final bool isService;
+
+  factory SecretMessage.fromJson(Map<String, dynamic> json) {
+    return SecretMessage(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      secretChatId: (json['secret_chat_id'] as num?)?.toInt() ?? 0,
+      outgoing: (json['outgoing'] as bool?) ?? false,
+      text: (json['text'] as String?) ?? '',
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      ttlSecs: (json['ttl_secs'] as num?)?.toInt() ?? 0,
+      isService: (json['is_service'] as bool?) ?? false,
+    );
+  }
+}
+
+class WebAppOpenedNotice {
+  const WebAppOpenedNotice({
+    this.queryId,
+    required this.url,
+    required this.botTitle,
+    required this.botPeerId,
+  });
+
+  final int? queryId;
+  final String url;
+  final String botTitle;
+  final int botPeerId;
+}
+
+class CloudThemeItem {
+  const CloudThemeItem({
+    required this.id,
+    required this.slug,
+    required this.title,
+    this.emoticon,
+    required this.isDark,
+    required this.accentArgb,
+    this.outboxAccentArgb,
+    this.messageColors = const [],
+    this.wallpaperColors = const [],
+  });
+
+  final int id;
+  final String slug;
+  final String title;
+  final String? emoticon;
+  final bool isDark;
+  final int accentArgb;
+  final int? outboxAccentArgb;
+  final List<int> messageColors;
+  final List<int> wallpaperColors;
+
+  factory CloudThemeItem.fromJson(Map<String, dynamic> json) {
+    return CloudThemeItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      slug: (json['slug'] as String?) ?? '',
+      title: (json['title'] as String?) ?? 'Theme',
+      emoticon: json['emoticon'] as String?,
+      isDark: (json['is_dark'] as bool?) ?? false,
+      accentArgb: (json['accent_argb'] as num?)?.toInt() ?? 0xFF007AFF,
+      outboxAccentArgb: (json['outbox_accent_argb'] as num?)?.toInt(),
+      messageColors: (json['message_colors'] as List<dynamic>? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+      wallpaperColors: (json['wallpaper_colors'] as List<dynamic>? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+    );
+  }
+}
+
+class CloudWallpaperItem {
+  const CloudWallpaperItem({
+    required this.id,
+    required this.slug,
+    required this.isDark,
+    required this.colors,
+    this.emoticon,
+  });
+
+  final int id;
+  final String slug;
+  final bool isDark;
+  final List<int> colors;
+  final String? emoticon;
+
+  factory CloudWallpaperItem.fromJson(Map<String, dynamic> json) {
+    return CloudWallpaperItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      slug: (json['slug'] as String?) ?? '',
+      isDark: (json['is_dark'] as bool?) ?? false,
+      colors: (json['colors'] as List<dynamic>? ?? const [])
+          .map((e) => (e as num).toInt())
+          .toList(),
+      emoticon: json['emoticon'] as String?,
+    );
+  }
 }
 
 class ChatMessage {

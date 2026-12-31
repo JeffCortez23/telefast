@@ -22,9 +22,10 @@ use crate::emoji;
 use crate::image_cache::ImageCache;
 use crate::model::{
     AccountInfo, AccountSlot, ActiveSessionInfo, AuthState, BackendCommand, BackendEvent,
-    CallRecord, ChatFolder, ChatMessage, ContactItem, CustomEmojiAsset, DialogSummary, EmojiSet,
-    EventSender, FontChoice, ForumTopic, MediaKind, PeerKindTag, PeerStoriesSummary, ReactionItem,
-    SharedLink, StickerItem, StickerPack, ThemeMode, UserSettings,
+    CallRecord, ChatFolder, ChatMessage, CloudThemeItem, CloudWallpaperItem, ContactItem,
+    CustomEmojiAsset, DialogSummary, EmojiSet, EventSender, FontChoice, ForumTopic, MediaKind,
+    PeerKindTag, PeerStoriesSummary, ReactionItem, SecretChatSummary, SecretMessage, SharedLink,
+    StickerItem, StickerPack, ThemeMode, UserSettings,
 };
 use crate::paths::AppPaths;
 use crate::platform;
@@ -112,6 +113,10 @@ pub struct TeleFastApp {
     pub stories: Vec<PeerStoriesSummary>,
     pub scheduled_messages: HashMap<i64, Vec<ChatMessage>>,
     pub custom_emojis: HashMap<i64, CustomEmojiAsset>,
+    pub secret_chats: Vec<SecretChatSummary>,
+    pub secret_messages: HashMap<i32, Vec<SecretMessage>>,
+    pub cloud_themes: Vec<CloudThemeItem>,
+    pub cloud_wallpapers: Vec<CloudWallpaperItem>,
     pub login_phone: String,
     pub login_code: String,
     pub login_password: String,
@@ -251,6 +256,10 @@ impl TeleFastApp {
             stories: Vec::new(),
             scheduled_messages: HashMap::new(),
             custom_emojis: HashMap::new(),
+            secret_chats: Vec::new(),
+            secret_messages: HashMap::new(),
+            cloud_themes: Vec::new(),
+            cloud_wallpapers: Vec::new(),
             login_phone: String::new(),
             login_code: String::new(),
             login_password: String::new(),
@@ -1046,6 +1055,36 @@ impl TeleFastApp {
                 } => {
                     self.accounts = accounts;
                     self.active_slot_id = active_slot_id;
+                }
+                BackendEvent::SecretChatsLoaded {
+                    chats,
+                    messages_by_chat,
+                } => {
+                    self.secret_chats = chats;
+                    self.secret_messages = messages_by_chat;
+                }
+                BackendEvent::SecretChatUpdated(summary) => {
+                    if let Some(existing) =
+                        self.secret_chats.iter_mut().find(|c| c.id == summary.id)
+                    {
+                        *existing = summary;
+                    } else {
+                        self.secret_chats.insert(0, summary);
+                    }
+                }
+                BackendEvent::SecretMessageReceived(msg) => {
+                    self.secret_messages
+                        .entry(msg.secret_chat_id)
+                        .or_default()
+                        .push(msg);
+                }
+                BackendEvent::WebAppOpened { url, bot_title, .. } => {
+                    crate::platform::open_detached(&url);
+                    self.show_toast(format!("Opened Mini App: {bot_title}"), false);
+                }
+                BackendEvent::CloudThemesLoaded { themes, wallpapers } => {
+                    self.cloud_themes = themes;
+                    self.cloud_wallpapers = wallpapers;
                 }
             }
         }

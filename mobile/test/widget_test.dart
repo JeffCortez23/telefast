@@ -227,6 +227,104 @@ void main() {
     expect(folderReq.toRustJson()['groups'], isTrue);
   });
 
+  test('handles Phase 4 Secret Chats, E2EE Calls, Mini Apps & Cloud Themes', () {
+    final repo = TeleFastRepository();
+
+    repo.debugHandleBackendEvent({
+      'type': 'SecretChatsLoaded',
+      'data': {
+        'chats': [
+          {
+            'id': 77,
+            'access_hash': 999,
+            'peer_id': 501,
+            'peer_title': 'Alice',
+            'state': 'Active',
+            'is_creator': true,
+            'key_fingerprint': 123456,
+            'key_visual_hex': 'abcdef0123456789' * 4,
+            'key_emojis': ['🔑', '🛡️', '🔥', '🚀'],
+            'ttl_secs': 30,
+            'last_message_text': 'Top secret',
+            'last_message_date': 1700000000,
+          },
+        ],
+        'messages_by_chat': {
+          '77': [
+            {
+              'id': 1,
+              'secret_chat_id': 77,
+              'outgoing': true,
+              'text': 'Top secret',
+              'date': 1700000000,
+              'ttl_secs': 30,
+              'is_service': false,
+            },
+          ],
+        },
+      },
+    });
+    expect(repo.secretChats.length, 1);
+    expect(repo.secretChats.first.isActive, isTrue);
+    expect(repo.secretMessagesFor(77).first.text, 'Top secret');
+
+    repo.debugHandleBackendEvent({
+      'type': 'CallStateChanged',
+      'data': {
+        'call_id': 888,
+        'access_hash': 555,
+        'peer_id': 501,
+        'peer_title': 'Alice',
+        'video': true,
+        'phase': 'Connected',
+        'detail': 'E2EE Connected',
+        'incoming': false,
+        'emojis': ['🐶', '🐱', '🦊', '🐻'],
+        'endpoints': [
+          {
+            'id': 1,
+            'ip': '149.154.167.50',
+            'port': 599,
+            'is_webrtc': true,
+            'turn': true,
+            'stun': true,
+            'username': 'u',
+          },
+        ],
+      },
+    });
+    expect(repo.activeCall?.emojis.length, 4);
+    expect(repo.activeCall?.endpoints.first.isWebrtc, isTrue);
+
+    repo.debugHandleBackendEvent({
+      'type': 'CloudThemesLoaded',
+      'data': {
+        'themes': [
+          {
+            'id': 10,
+            'slug': 'night_blue',
+            'title': 'Night Blue',
+            'emoticon': '🌙',
+            'is_dark': true,
+            'accent_argb': 0xFF3390EC,
+            'message_colors': [0xFF3390EC],
+            'wallpaper_colors': [0xFF17212B, 0xFF233242],
+          },
+        ],
+        'wallpapers': [
+          {
+            'id': 20,
+            'slug': 'wp_20',
+            'is_dark': true,
+            'colors': [0xFF17212B, 0xFF233242],
+          },
+        ],
+      },
+    });
+    expect(repo.cloudThemes.length, 1);
+    expect(repo.cloudWallpapers.length, 1);
+  });
+
   testWidgets('renders TeleFast login screen cleanly without native library', (
     tester,
   ) async {
