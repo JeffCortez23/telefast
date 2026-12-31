@@ -4,7 +4,6 @@ members = [
     "crates/telefast-core",
     "crates/telefast-desktop",
     "crates/telefast-mobile-ffi",
-    "crates/telefast-mobile-rs",
 ]
 default-members = ["crates/telefast-desktop"]
 
